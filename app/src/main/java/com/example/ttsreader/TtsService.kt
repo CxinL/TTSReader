@@ -28,6 +28,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.text.TextUtils
 import android.util.DisplayMetrics
+import android.view.GestureDetector
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -37,10 +38,6 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
-import java.nio.ByteBuffer
-import java.nio.charset.Charset
-import java.nio.charset.CodingErrorAction
-import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.math.abs
@@ -62,6 +59,9 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
     private var btnFloatNext: TextView? = null
     private var btnFloatLock: TextView? = null
     private var isFloating = false
+
+    private var lockView: View? = null
+    private var lockParams: WindowManager.LayoutParams? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ioExecutor = Executors.newSingleThreadExecutor()
@@ -146,7 +146,7 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             if (langRes == TextToSpeech.LANG_MISSING_DATA || langRes == TextToSpeech.LANG_NOT_SUPPORTED) {
                 tts?.setLanguage(Locale.getDefault())
             }
-            tts?.setSpeechRate(AppState.speed.coerceIn(0.5f, 2.0f))
+            tts?.setSpeechRate(AppState.speed.coerceIn(0.5f, 5.0f))
             tts?.setPitch(AppState.pitch.coerceIn(0.5f, 1.5f))
             tts?.setOnUtteranceProgressListener(utteranceListener)
             notifyState()
@@ -256,7 +256,7 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             showToast("暂时无法获取音频焦点")
             return
         }
-        tts?.setSpeechRate(AppState.speed.coerceIn(0.5f, 2.0f))
+        tts?.setSpeechRate(AppState.speed.coerceIn(0.5f, 5.0f))
         tts?.setPitch(AppState.pitch.coerceIn(0.5f, 1.5f))
         val params = Bundle().apply {
             putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
@@ -294,7 +294,7 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         if (AppState.chapters.isEmpty()) {
             val uri = AppState.bookUri ?: Prefs.getLastUri(this)
             if (!uri.isNullOrBlank()) {
-                loadBookFromUri(Uri.parse(uri), autoPlay = true)
+                loadBookFromUri(Uri.parse(uri), autoPlay = true, startCh = -1, startSent = -1)
             } else {
                 showToast("请先在 App 中选择 TXT 小说")
             }
@@ -314,7 +314,7 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         } else if (AppState.chapters.isEmpty()) {
             val uri = AppState.bookUri ?: Prefs.getLastUri(this)
             if (!uri.isNullOrBlank()) {
-                loadBookFromUri(Uri.parse(uri), autoPlay = true)
+                loadBookFromUri(Uri.parse(uri), autoPlay = true, startCh = -1, startSent = -1)
             } else {
                 showToast("请先在 App 中选择 TXT 小说")
             }
@@ -352,8 +352,10 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             ACTION_LOAD_URI -> {
                 val uriStr = intent.getStringExtra("uri")
                 val autoPlay = intent.getBooleanExtra("autoPlay", true)
+                val startCh = intent.getIntExtra("chapter", -1)
+                val startSent = intent.getIntExtra("sentence", -1)
                 if (!uriStr.isNullOrBlank()) {
-                    loadBookFromUri(Uri.parse(uriStr), autoPlay)
+                    loadBookFromUri(Uri.parse(uriStr), autoPlay, startCh, startSent)
                 }
             }
             ACTION_PLAY_PAUSE -> togglePlayPause()
@@ -373,7 +375,7 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             ACTION_UNLOCK_FLOAT -> if (AppState.floatLocked) toggleLock()
             ACTION_UPDATE_FLOAT_SETTINGS -> applyFloatStyle()
             ACTION_UPDATE_TTS_PARAMS -> {
-                tts?.setSpeechRate(AppState.speed.coerceIn(0.5f, 2.0f))
+                tts?.setSpeechRate(AppState.speed.coerceIn(0.5f, 5.0f))
                 tts?.setPitch(AppState.pitch.coerceIn(0.5f, 1.5f))
                 if (AppState.isPlaying) {
                     activeUtteranceId = null
@@ -525,7 +527,12 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         nm.notify(NOTIFY_ID, buildNotification())
     }
 
-    private fun loadBookFromUri(uri: Uri, autoPlay: Boolean) {
+    private fun loadBookFromUri(
+        uri: Uri,
+        autoPlay: Boolean,
+        startCh: Int = -1,
+        startSent: Int = -1
+    ) {
         AppState.isParsing = true
         AppState.isPlaying = false
         AppState.isPaused = false
@@ -538,10 +545,16 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             try {
                 val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
                     ?: throw IllegalStateException("无法打开文件")
-                val text = decodeBytes(bytes)
+                val text = BookParser.decodeBytes(bytes)
                 val title = queryBookTitle(uri)
-                val parsed = parseChapters(text)
-                val saved = Prefs.getProgress(applicationContext, uriStr)
+                val parsed = BookParser.parseChapters(text)
+
+                val saved = if (startCh >= 0) {
+                    Pair(startCh, startSent.coerceAtLeast(0))
+                } else {
+                    Prefs.getProgress(applicationContext, uriStr)
+                }
+
                 val chIdx = saved.first.coerceIn(0, (parsed.size - 1).coerceAtLeast(0))
                 val sentenceCount = parsed.getOrNull(chIdx)?.sentences?.size ?: 1
                 val sIdx = saved.second.coerceIn(0, (sentenceCount - 1).coerceAtLeast(0))
@@ -559,7 +572,10 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
                     AppState.chapterIndex = chIdx
                     AppState.sentenceIndex = sIdx
                     AppState.isParsing = false
+
+                    BookStore.addOrUpdate(applicationContext, uriStr, title)
                     saveProgress(uriStr, title)
+
                     if (autoPlay) {
                         if (Settings.canDrawOverlays(this) && !isFloating) {
                             showFloat()
@@ -579,28 +595,6 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun decodeBytes(bytes: ByteArray): String {
-        if (bytes.size >= 3 &&
-            bytes[0] == 0xEF.toByte() &&
-            bytes[1] == 0xBB.toByte() &&
-            bytes[2] == 0xBF.toByte()
-        ) {
-            return String(bytes, 3, bytes.size - 3, StandardCharsets.UTF_8)
-        }
-        return try {
-            val decoder = StandardCharsets.UTF_8.newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT)
-            decoder.decode(ByteBuffer.wrap(bytes)).toString()
-        } catch (_: Exception) {
-            try {
-                String(bytes, Charset.forName("GBK"))
-            } catch (_: Exception) {
-                String(bytes, StandardCharsets.UTF_8)
-            }
-        }
-    }
-
     private fun queryBookTitle(uri: Uri): String {
         var name = ""
         try {
@@ -616,72 +610,6 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         return name.substringBeforeLast('.').ifBlank { "未知小说" }
     }
 
-    private fun parseChapters(text: String): List<Chapter> {
-        val regex = Regex("(?m)^[ \\t　]*((第[0-9０-９一二三四五六七八九十百千万零两〇]{1,8}[章回节卷集部篇][^\\n\\r]{0,40})|(楔子|序章|前言|尾声|后记|番外)[^\\n\\r]{0,40})\\s*$")
-        val matches = regex.findAll(text).toList()
-        val chapters = ArrayList<Chapter>()
-
-        if (matches.size >= 2) {
-            if (matches.first().range.first > 0) {
-                val prefix = text.substring(0, matches.first().range.first).trim()
-                if (prefix.isNotEmpty()) {
-                    chapters.add(Chapter("前言", splitSentences(prefix)))
-                }
-            }
-            for (i in matches.indices) {
-                val start = matches[i].range.last + 1
-                val end = if (i + 1 < matches.size) matches[i + 1].range.first else text.length
-                val title = matches[i].groupValues[1].trim().ifBlank { "第${i + 1}章" }
-                val content = text.substring(start, end).trim()
-                val sents = splitSentences(content).ifEmpty { listOf("（本章无正文）") }
-                chapters.add(Chapter(title, sents))
-            }
-        } else {
-            val sents = splitSentences(text)
-            if (sents.size <= 500) {
-                chapters.add(Chapter("正文", sents.ifEmpty { listOf("（文件内容为空）") }))
-            } else {
-                var idx = 0
-                var part = 1
-                while (idx < sents.size) {
-                    val end = minOf(idx + 300, sents.size)
-                    chapters.add(Chapter("第${part}节", sents.subList(idx, end)))
-                    idx = end
-                    part++
-                }
-            }
-        }
-        return chapters
-    }
-
-    private fun splitSentences(text: String): List<String> {
-        val raw = text.split(Regex("(?<=[。！？!?…；;\\n\\r])"))
-        val result = ArrayList<String>()
-        for (part in raw) {
-            val s = part.trim()
-            if (s.isEmpty()) continue
-            if (s.length <= 600) {
-                result.add(s)
-            } else {
-                var start = 0
-                while (start < s.length) {
-                    var end = minOf(start + 500, s.length)
-                    if (end < s.length) {
-                        val lastPunct = s.lastIndexOfAny(
-                            charArrayOf('，', ',', '、', ' ', '。', '！', '？', '；', ';'),
-                            end - 1
-                        )
-                        if (lastPunct > start + 100) end = lastPunct + 1
-                    }
-                    val piece = s.substring(start, end).trim()
-                    if (piece.isNotEmpty()) result.add(piece)
-                    start = end
-                }
-            }
-        }
-        return result
-    }
-
     private fun saveProgress(uri: String? = AppState.bookUri, title: String? = AppState.bookTitle) {
         Prefs.saveProgress(
             applicationContext,
@@ -690,6 +618,14 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             AppState.chapterIndex,
             AppState.sentenceIndex
         )
+        if (uri != null) {
+            BookStore.updateProgress(
+                applicationContext,
+                uri,
+                AppState.chapterIndex,
+                AppState.sentenceIndex
+            )
+        }
     }
 
     private fun prevSentence() {
@@ -915,6 +851,9 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
 
         windowManager.addView(view, params)
         applyFloatStyle()
+        if (AppState.floatLocked) {
+            showLockHandle()
+        }
         view.post {
             val screen = screenSize()
             val w = view.width.coerceAtLeast(widthPx)
@@ -930,6 +869,9 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             } catch (_: Exception) {
             }
             saveFloatPosition()
+            if (AppState.floatLocked) {
+                positionLockHandle()
+            }
         }
     }
 
@@ -941,9 +883,10 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         }
         val alpha = AppState.floatAlphaPercent.coerceIn(20, 100) * 255 / 100
         val bgColor = ((theme.bgColor and 0x00FFFFFF) or (alpha shl 24))
+        val radius = dp(AppState.floatCornerRadiusDp.coerceIn(0, 32)).toFloat()
         val bg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(16).toFloat()
+            cornerRadius = radius
             setColor(bgColor)
             setStroke(dp(1), 0x44FFFFFF)
         }
@@ -982,6 +925,10 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             } catch (_: Exception) {
             }
         }
+        if (AppState.floatLocked && lockView != null) {
+            updateLockHandleStyle()
+            positionLockHandle()
+        }
     }
 
     private fun updateFloatLockUi() {
@@ -996,6 +943,102 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
 
     private fun updateFloatPlayButton() {
         btnFloatPlay?.text = if (AppState.isPlaying) "⏸" else "▶"
+    }
+
+    private fun showLockHandle() {
+        if (lockView != null) return
+        if (!Settings.canDrawOverlays(this)) return
+
+        val size = dp(40)
+        val theme = AppState.floatThemes.getOrElse(AppState.floatThemeIndex) {
+            AppState.floatThemes[0]
+        }
+        val lockBg = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(0xCC000000.toInt())
+            setStroke(dp(1), theme.accent)
+        }
+        val lv = TextView(this).apply {
+            text = "🔒"
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setTextColor(theme.accent)
+            background = lockBg
+            elevation = dp(4).toFloat()
+        }
+
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+        val lp = WindowManager.LayoutParams(
+            size,
+            size,
+            type,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+        }
+
+        val gesture = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent): Boolean = true
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                toggleLock()
+                return true
+            }
+        })
+
+        lv.setOnTouchListener { _, event ->
+            gesture.onTouchEvent(event)
+            true
+        }
+
+        lockView = lv
+        lockParams = lp
+        windowManager.addView(lv, lp)
+        positionLockHandle()
+    }
+
+    private fun updateLockHandleStyle() {
+        val lv = lockView as? TextView ?: return
+        val theme = AppState.floatThemes.getOrElse(AppState.floatThemeIndex) {
+            AppState.floatThemes[0]
+        }
+        val lockBg = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(0xCC000000.toInt())
+            setStroke(dp(1), theme.accent)
+        }
+        lv.background = lockBg
+        lv.setTextColor(theme.accent)
+    }
+
+    private fun positionLockHandle() {
+        val lp = lockParams ?: return
+        val p = floatParams ?: return
+        val screen = screenSize()
+        val size = dp(40)
+        val x = (p.x + p.width - size).coerceIn(dp(4), (screen.x - size - dp(4)).coerceAtLeast(dp(4)))
+        val y = (p.y + dp(4)).coerceIn(dp(8), (screen.y - size - dp(48)).coerceAtLeast(dp(8)))
+        lp.x = x
+        lp.y = y
+        try {
+            lockView?.let { windowManager.updateViewLayout(it, lp) }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun hideLockHandle() {
+        lockView?.let {
+            try {
+                windowManager.removeView(it)
+            } catch (_: Exception) {
+            }
+        }
+        lockView = null
+        lockParams = null
     }
 
     private fun toggleLock() {
@@ -1020,10 +1063,16 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         }
 
         updateFloatLockUi()
+        if (AppState.floatLocked) {
+            showLockHandle()
+            positionLockHandle()
+        } else {
+            hideLockHandle()
+        }
         notifyState()
         showToast(
             if (AppState.floatLocked) {
-                "悬浮窗已锁定并穿透：可通过通知栏“解锁悬浮窗”或回到 App 解锁"
+                "悬浮窗已锁定穿透：双击右上角小锁可解锁，也可在通知栏解锁"
             } else {
                 "悬浮窗已解锁：可拖动和点击按钮"
             }
@@ -1042,6 +1091,9 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         } catch (_: Exception) {
         }
         saveFloatPosition()
+        if (AppState.floatLocked) {
+            positionLockHandle()
+        }
     }
 
     private fun saveFloatPosition() {
@@ -1066,11 +1118,15 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             } catch (_: Exception) {
             }
             saveFloatPosition()
+            if (AppState.floatLocked) {
+                positionLockHandle()
+            }
         }
         showToast("悬浮窗位置已重置")
     }
 
     private fun hideFloat() {
+        hideLockHandle()
         val v = floatView
         if (v != null) {
             try {
@@ -1127,6 +1183,9 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
                 } catch (_: Exception) {
                 }
                 saveFloatPosition()
+                if (AppState.floatLocked) {
+                    positionLockHandle()
+                }
             }
         }
     }
