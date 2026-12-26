@@ -29,7 +29,6 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.text.TextUtils
 import android.util.DisplayMetrics
-import android.util.TypedValue
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.LayoutInflater
@@ -61,7 +60,7 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
     private var tvNext2: TextView? = null
     private var isFloating = false
 
-    // 面板外侧的透明控制条（上一句 / 播放 / 下一句 / 锁）
+    // 面板外侧透明控制条（上一句 / 播放 / 下一句 / 锁）
     private var controlBarView: LinearLayout? = null
     private var controlBarParams: WindowManager.LayoutParams? = null
     private var cbPrev: TextView? = null
@@ -784,7 +783,6 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         tvNext = view.findViewById(R.id.tvNext)
         tvNext2 = view.findViewById(R.id.tvNext2)
 
-        // 面板内旧按钮仍绑定事件，但已隐藏
         view.findViewById<TextView>(R.id.btnFloatPrev)?.setOnClickListener { prevSentence() }
         view.findViewById<TextView>(R.id.btnFloatPlay)?.setOnClickListener { togglePlayPause() }
         view.findViewById<TextView>(R.id.btnFloatNext)?.setOnClickListener { nextSentence() }
@@ -1056,7 +1054,6 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
 
     private fun updatePlayButtons() {
         cbPlay?.text = if (AppState.isPlaying) "⏸" else "▶"
-        btnFloatPlay?.text = if (AppState.isPlaying) "⏸" else "▶"
     }
 
     private fun positionControlBar() {
