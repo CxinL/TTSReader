@@ -771,7 +771,8 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         }
 
         val sz = screenSize()
-        val widthPx = dp(AppState.floatWidthDp.coerceIn(160, 360))
+        // 宽度上限提高到 800dp，适配大屏平板
+        val widthPx = dp(AppState.floatWidthDp.coerceIn(160, 800))
         var initX = AppState.floatX
         var initY = AppState.floatY
         if (initX < 0 || initX > sz.x) initX = (sz.x - widthPx - dp(12)).coerceAtLeast(dp(8))
@@ -891,8 +892,18 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             setStroke(dp(1), 0x44FFFFFF)
         }
         view.background = bg
-        params.width = dp(AppState.floatWidthDp.coerceIn(160, 360))
+
+        // 宽度上限 800dp
+        val newWidthPx = dp(AppState.floatWidthDp.coerceIn(160, 800))
+        params.width = newWidthPx
         params.height = WindowManager.LayoutParams.WRAP_CONTENT
+
+        // 加宽后如果超出右边界，自动往左收，避免跑出屏幕
+        val screen = screenSize()
+        if (params.x + newWidthPx > screen.x) {
+            params.x = (screen.x - newWidthPx - dp(8)).coerceAtLeast(dp(8))
+        }
+        saveFloatPosition()
 
         tvCurrent?.apply {
             textSize = AppState.floatFontSize.coerceIn(12, 28).toFloat()
@@ -1109,7 +1120,7 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         Prefs.saveSettings(this)
         if (isFloating && floatView != null && floatParams != null) {
             val screen = screenSize()
-            val w = dp(AppState.floatWidthDp.coerceIn(160, 360))
+            val w = dp(AppState.floatWidthDp.coerceIn(160, 800))
             val p = floatParams!!
             p.x = (screen.x - w - dp(12)).coerceAtLeast(dp(8))
             p.y = (screen.y / 4).coerceAtLeast(dp(48))
