@@ -22,7 +22,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="听书助手"
+                android:text="听书助手 2.1"
                 android:textSize="24sp"
                 android:textStyle="bold" />
 
@@ -37,6 +37,63 @@
                 android:textAllCaps="false"
                 android:textSize="12sp" />
         </LinearLayout>
+
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="10dp"
+            app:cardCornerRadius="14dp"
+            app:cardElevation="2dp"
+            app:cardUseCompatPadding="true">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="12dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="我的书架"
+                        android:textSize="16sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnPick"
+                        android:layout_width="wrap_content"
+                        android:layout_height="40dp"
+                        android:minWidth="0dp"
+                        android:paddingLeft="12dp"
+                        android:paddingRight="12dp"
+                        android:text="＋ 添加 TXT"
+                        android:textAllCaps="false"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/tvEmptyBooks"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:layout_marginBottom="6dp"
+                    android:text="书架空空如也，点击右上角添加 TXT 小说"
+                    android:textSize="13sp" />
+
+                <LinearLayout
+                    android:id="@+id/booksContainer"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
 
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
@@ -129,143 +186,17 @@
                 android:orientation="vertical"
                 android:padding="12dp">
 
-                <Button
-                    android:id="@+id/btnPick"
-                    android:layout_width="match_parent"
-                    android:layout_height="44dp"
-                    android:text="选择 TXT 小说"
-                    android:textAllCaps="false" />
-
-                <TextView
-                    android:id="@+id/tvBookInfo"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:text="小说：未选择"
-                    android:textSize="14sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/tvChapterInfo"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="尚未加载章节"
-                    android:textSize="12sp" />
-
-                <TextView
-                    android:id="@+id/tvCurrentPreview"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:ellipsize="end"
-                    android:maxLines="2"
-                    android:text="当前句：未开始"
-                    android:textSize="14sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/tvNextPreview"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="3dp"
-                    android:ellipsize="end"
-                    android:maxLines="2"
-                    android:text="下一句：未开始"
-                    android:textSize="13sp" />
-
-                <SeekBar
-                    android:id="@+id/seekSentence"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp" />
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:orientation="horizontal">
-
-                    <Button
-                        android:id="@+id/btnPrevChapter"
-                        android:layout_width="0dp"
-                        android:layout_height="42dp"
-                        android:layout_weight="1"
-                        android:minWidth="0dp"
-                        android:padding="0dp"
-                        android:text="上一章"
-                        android:textAllCaps="false"
-                        android:textSize="11sp" />
-
-                    <Button
-                        android:id="@+id/btnPrevSentence"
-                        android:layout_width="0dp"
-                        android:layout_height="42dp"
-                        android:layout_marginLeft="3dp"
-                        android:layout_weight="1"
-                        android:minWidth="0dp"
-                        android:padding="0dp"
-                        android:text="上一句"
-                        android:textAllCaps="false"
-                        android:textSize="11sp" />
-
-                    <Button
-                        android:id="@+id/btnPlayPause"
-                        android:layout_width="0dp"
-                        android:layout_height="42dp"
-                        android:layout_marginLeft="3dp"
-                        android:layout_weight="1.3"
-                        android:minWidth="0dp"
-                        android:padding="0dp"
-                        android:text="开始朗读"
-                        android:textAllCaps="false"
-                        android:textSize="12sp" />
-
-                    <Button
-                        android:id="@+id/btnNextSentence"
-                        android:layout_width="0dp"
-                        android:layout_height="42dp"
-                        android:layout_marginLeft="3dp"
-                        android:layout_weight="1"
-                        android:minWidth="0dp"
-                        android:padding="0dp"
-                        android:text="下一句"
-                        android:textAllCaps="false"
-                        android:textSize="11sp" />
-
-                    <Button
-                        android:id="@+id/btnNextChapter"
-                        android:layout_width="0dp"
-                        android:layout_height="42dp"
-                        android:layout_marginLeft="3dp"
-                        android:layout_weight="1"
-                        android:minWidth="0dp"
-                        android:padding="0dp"
-                        android:text="下一章"
-                        android:textAllCaps="false"
-                        android:textSize="11sp" />
-                </LinearLayout>
-
-                <Button
-                    android:id="@+id/btnStop"
-                    android:layout_width="match_parent"
-                    android:layout_height="40dp"
-                    android:layout_marginTop="6dp"
-                    android:text="停止并关闭悬浮窗"
-                    android:textAllCaps="false"
-                    android:textSize="12sp" />
-
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:text="语速与音调"
-                    android:textSize="13sp"
+                    android:text="全局语速与音调（最高 5.0x）"
+                    android:textSize="14sp"
                     android:textStyle="bold" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
@@ -283,7 +214,7 @@
 
                     <TextView
                         android:id="@+id/tvSpeedVal"
-                        android:layout_width="52dp"
+                        android:layout_width="56dp"
                         android:layout_height="wrap_content"
                         android:gravity="end"
                         android:text="1.00x"
@@ -293,6 +224,61 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:orientation="horizontal">
+
+                    <Button
+                        android:id="@+id/btnSpeed1"
+                        android:layout_width="0dp"
+                        android:layout_height="36dp"
+                        android:layout_weight="1"
+                        android:minWidth="0dp"
+                        android:padding="0dp"
+                        android:text="1x"
+                        android:textAllCaps="false"
+                        android:textSize="11sp" />
+
+                    <Button
+                        android:id="@+id/btnSpeed2"
+                        android:layout_width="0dp"
+                        android:layout_height="36dp"
+                        android:layout_marginLeft="4dp"
+                        android:layout_weight="1"
+                        android:minWidth="0dp"
+                        android:padding="0dp"
+                        android:text="2x"
+                        android:textAllCaps="false"
+                        android:textSize="11sp" />
+
+                    <Button
+                        android:id="@+id/btnSpeed3"
+                        android:layout_width="0dp"
+                        android:layout_height="36dp"
+                        android:layout_marginLeft="4dp"
+                        android:layout_weight="1"
+                        android:minWidth="0dp"
+                        android:padding="0dp"
+                        android:text="3x"
+                        android:textAllCaps="false"
+                        android:textSize="11sp" />
+
+                    <Button
+                        android:id="@+id/btnSpeed5"
+                        android:layout_width="0dp"
+                        android:layout_height="36dp"
+                        android:layout_marginLeft="4dp"
+                        android:layout_weight="1"
+                        android:minWidth="0dp"
+                        android:padding="0dp"
+                        android:text="5x"
+                        android:textAllCaps="false"
+                        android:textSize="11sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
@@ -310,7 +296,7 @@
 
                     <TextView
                         android:id="@+id/tvPitchVal"
-                        android:layout_width="52dp"
+                        android:layout_width="56dp"
                         android:layout_height="wrap_content"
                         android:gravity="end"
                         android:text="1.00x"
@@ -440,7 +426,7 @@
 
                     <TextView
                         android:id="@+id/tvFontSizeVal"
-                        android:layout_width="52dp"
+                        android:layout_width="56dp"
                         android:layout_height="wrap_content"
                         android:gravity="end"
                         android:text="16sp"
@@ -467,7 +453,7 @@
 
                     <TextView
                         android:id="@+id/tvWidthVal"
-                        android:layout_width="52dp"
+                        android:layout_width="56dp"
                         android:layout_height="wrap_content"
                         android:gravity="end"
                         android:text="280dp"
@@ -494,10 +480,37 @@
 
                     <TextView
                         android:id="@+id/tvAlphaVal"
-                        android:layout_width="52dp"
+                        android:layout_width="56dp"
                         android:layout_height="wrap_content"
                         android:gravity="end"
                         android:text="85%"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="44dp"
+                        android:layout_height="wrap_content"
+                        android:text="圆角"
+                        android:textSize="12sp" />
+
+                    <SeekBar
+                        android:id="@+id/seekCornerRadius"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1" />
+
+                    <TextView
+                        android:id="@+id/tvCornerVal"
+                        android:layout_width="56dp"
+                        android:layout_height="wrap_content"
+                        android:gravity="end"
+                        android:text="16dp"
                         android:textSize="12sp" />
                 </LinearLayout>
 
