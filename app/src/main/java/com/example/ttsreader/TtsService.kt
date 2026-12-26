@@ -1,0 +1,1172 @@
+package com.example.ttsreader
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ServiceInfo
+import android.content.res.Configuration
+import android.graphics.PixelFormat
+import android.graphics.Point
+import android.graphics.drawable.GradientDrawable
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.provider.OpenableColumns
+import android.provider.Settings
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.text.TextUtils
+import android.util.DisplayMetrics
+import android.view.Gravity
+import android.view.LayoutInflater
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.TextView
+import android.widget.Toast
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import java.nio.ByteBuffer
+import java.nio.charset.Charset
+import java.nio.charset.CodingErrorAction
+import java.nio.charset.StandardCharsets
+import java.util.Locale
+import java.util.concurrent.Executors
+import kotlin.math.abs
+
+class TtsService : Service(), TextToSpeech.OnInitListener {
+
+    private var tts: TextToSpeech? = null
+    private var isTtsReady = false
+    private var activeUtteranceId: String? = null
+
+    private lateinit var windowManager: WindowManager
+    private var floatView: View? = null
+    private var floatParams: WindowManager.LayoutParams? = null
+    private var tvCurrent: TextView? = null
+    private var tvNext: TextView? = null
+    private var tvNext2: TextView? = null
+    private var btnFloatPrev: TextView? = null
+    private var btnFloatPlay: TextView? = null
+    private var btnFloatNext: TextView? = null
+    private var btnFloatLock: TextView? = null
+    private var isFloating = false
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val NOTIFY_ID = 1001
+    private val CHANNEL_ID = "tts_service"
+
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var resumedOnFocusGain = false
+
+    private val focusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        when (focusChange) {
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                if (AppState.isPlaying && !AppState.isPaused) {
+                    resumedOnFocusGain = false
+                    pauseInternal(fromFocus = true)
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                if (AppState.isPlaying && !AppState.isPaused) {
+                    resumedOnFocusGain = true
+                    pauseInternal(fromFocus = true)
+                }
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                if (resumedOnFocusGain) {
+                    resumedOnFocusGain = false
+                    resumeInternal(fromFocus = true)
+                }
+            }
+        }
+    }
+
+    private val noisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                if (AppState.isPlaying) {
+                    pauseInternal(fromFocus = true)
+                }
+            }
+        }
+    }
+
+    private val timerRunnable = Runnable {
+        if (AppState.timerEndAt > 0) {
+            AppState.timerEndAt = 0L
+            pauseInternal()
+            showToast("定时结束，已暂停朗读")
+            notifyState()
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        AppState.serviceRunning = true
+        Prefs.loadSettings(applicationContext)
+        windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        tts = TextToSpeech(this, this)
+        ContextCompat.registerReceiver(
+            this,
+            noisyReceiver,
+            IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+    }
+
+    override fun onInit(status: Int) {
+        if (status == TextToSpeech.SUCCESS) {
+            isTtsReady = true
+            AppState.isTtsReady = true
+            val enginePkg = tts?.defaultEngine?.takeIf { it.isNotBlank() }
+                ?: Settings.Secure.getString(contentResolver, Settings.Secure.TTS_DEFAULT_SYNTH)
+                ?: ""
+            AppState.ttsEngineLabel = getEngineLabel(enginePkg)
+
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+            tts?.setAudioAttributes(attrs)
+            val langRes = tts?.setLanguage(Locale.CHINESE)
+            if (langRes == TextToSpeech.LANG_MISSING_DATA || langRes == TextToSpeech.LANG_NOT_SUPPORTED) {
+                tts?.setLanguage(Locale.getDefault())
+            }
+            tts?.setSpeechRate(AppState.speed.coerceIn(0.5f, 2.0f))
+            tts?.setPitch(AppState.pitch.coerceIn(0.5f, 1.5f))
+            tts?.setOnUtteranceProgressListener(utteranceListener)
+            notifyState()
+        } else {
+            isTtsReady = false
+            AppState.isTtsReady = false
+            AppState.ttsEngineLabel = "初始化失败"
+            showToast("TTS 初始化失败：请把 MultiTTS 设为系统默认引擎")
+            notifyState()
+        }
+    }
+
+    private fun getEngineLabel(pkg: String): String {
+        if (pkg.isBlank()) return "未设置"
+        return try {
+            val info = packageManager.getApplicationInfo(pkg, 0)
+            "${packageManager.getApplicationLabel(info)}"
+        } catch (_: Exception) {
+            pkg
+        }
+    }
+
+    private val utteranceListener = object : UtteranceProgressListener() {
+        override fun onStart(utteranceId: String?) {
+            mainHandler.post {
+                AppState.isPlaying = true
+                AppState.isPaused = false
+                updateFloatPlayButton()
+                updateNotification()
+            }
+        }
+
+        override fun onDone(utteranceId: String?) {
+            mainHandler.post {
+                if (utteranceId != null && utteranceId != activeUtteranceId) return@post
+                activeUtteranceId = null
+                advanceSentence()
+            }
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun onError(utteranceId: String?) {
+            handleUtteranceError(utteranceId)
+        }
+
+        override fun onError(utteranceId: String?, errorCode: Int) {
+            handleUtteranceError(utteranceId)
+        }
+
+        private fun handleUtteranceError(utteranceId: String?) {
+            mainHandler.post {
+                if (utteranceId != null && utteranceId != activeUtteranceId) return@post
+                activeUtteranceId = null
+                advanceSentence()
+            }
+        }
+
+        override fun onStop(utteranceId: String?, interrupted: Boolean) {
+            if (utteranceId != null && utteranceId == activeUtteranceId && interrupted) {
+                activeUtteranceId = null
+            }
+        }
+    }
+
+    private fun advanceSentence() {
+        val ch = AppState.currentChapter()
+        if (ch == null) {
+            AppState.isPlaying = false
+            AppState.isPaused = false
+            notifyState()
+            return
+        }
+        if (AppState.sentenceIndex + 1 < ch.sentences.size) {
+            AppState.sentenceIndex++
+            saveProgress()
+            speakCurrent()
+        } else if (AppState.chapterIndex + 1 < AppState.chapters.size) {
+            AppState.chapterIndex++
+            AppState.sentenceIndex = 0
+            saveProgress()
+            speakCurrent()
+        } else {
+            AppState.isPlaying = false
+            AppState.isPaused = false
+            activeUtteranceId = null
+            saveProgress()
+            updateFloatPlayButton()
+            showToast("全书朗读完成")
+            notifyState()
+        }
+    }
+
+    private fun currentUtteranceId(): String =
+        "utt_${AppState.chapterIndex}_${AppState.sentenceIndex}"
+
+    private fun speakCurrent() {
+        if (!isTtsReady) {
+            showToast("TTS 尚未就绪，请检查 MultiTTS 默认引擎设置")
+            return
+        }
+        val cur = AppState.currentSentence()
+        if (cur.isBlank()) {
+            advanceSentence()
+            return
+        }
+        if (!requestAudioFocus()) {
+            showToast("暂时无法获取音频焦点")
+            return
+        }
+        tts?.setSpeechRate(AppState.speed.coerceIn(0.5f, 2.0f))
+        tts?.setPitch(AppState.pitch.coerceIn(0.5f, 1.5f))
+        val params = Bundle().apply {
+            putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
+            putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
+        }
+        val id = currentUtteranceId()
+        activeUtteranceId = id
+        AppState.isPlaying = true
+        AppState.isPaused = false
+        val result = tts?.speak(cur, TextToSpeech.QUEUE_FLUSH, params, id)
+        if (result == TextToSpeech.ERROR) {
+            activeUtteranceId = null
+            showToast("朗读调用失败，请检查 MultiTTS 配置")
+            notifyState()
+        } else {
+            notifyState()
+        }
+    }
+
+    private fun pauseInternal(fromFocus: Boolean = false) {
+        activeUtteranceId = null
+        tts?.stop()
+        AppState.isPlaying = false
+        AppState.isPaused = true
+        saveProgress()
+        if (!fromFocus) {
+            resumedOnFocusGain = false
+            abandonFocus()
+        }
+        updateFloatPlayButton()
+        notifyState()
+    }
+
+    private fun resumeInternal(fromFocus: Boolean = false) {
+        if (AppState.chapters.isEmpty()) {
+            val uri = AppState.bookUri ?: Prefs.getLastUri(this)
+            if (!uri.isNullOrBlank()) {
+                loadBookFromUri(Uri.parse(uri), autoPlay = true)
+            } else {
+                showToast("请先在 App 中选择 TXT 小说")
+            }
+            return
+        }
+        if (!fromFocus && !requestAudioFocus()) {
+            showToast("暂时无法获取音频焦点")
+            return
+        }
+        AppState.isPaused = false
+        speakCurrent()
+    }
+
+    private fun togglePlayPause() {
+        if (AppState.isPlaying) {
+            pauseInternal()
+        } else if (AppState.chapters.isEmpty()) {
+            val uri = AppState.bookUri ?: Prefs.getLastUri(this)
+            if (!uri.isNullOrBlank()) {
+                loadBookFromUri(Uri.parse(uri), autoPlay = true)
+            } else {
+                showToast("请先在 App 中选择 TXT 小说")
+            }
+        } else {
+            resumeInternal()
+        }
+    }
+
+    private fun requestAudioFocus(): Boolean {
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+        val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(attrs)
+            .setAcceptsDelayedFocusGain(false)
+            .setOnAudioFocusChangeListener(focusListener)
+            .build()
+        audioFocusRequest = req
+        return (getSystemService(Context.AUDIO_SERVICE) as AudioManager)
+            .requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+    }
+
+    private fun abandonFocus() {
+        audioFocusRequest?.let {
+            (getSystemService(Context.AUDIO_SERVICE) as AudioManager)
+                .abandonAudioFocusRequest(it)
+        }
+        audioFocusRequest = null
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startForegroundWithNotification()
+        when (intent?.action) {
+            ACTION_LOAD_URI -> {
+                val uriStr = intent.getStringExtra("uri")
+                val autoPlay = intent.getBooleanExtra("autoPlay", true)
+                if (!uriStr.isNullOrBlank()) {
+                    loadBookFromUri(Uri.parse(uriStr), autoPlay)
+                }
+            }
+            ACTION_PLAY_PAUSE -> togglePlayPause()
+            ACTION_PAUSE -> if (AppState.isPlaying) pauseInternal()
+            ACTION_RESUME -> resumeInternal()
+            ACTION_STOP -> stopEverything()
+            ACTION_PREV_SENTENCE -> prevSentence()
+            ACTION_NEXT_SENTENCE -> nextSentence()
+            ACTION_PREV_CHAPTER -> prevChapter()
+            ACTION_NEXT_CHAPTER -> nextChapter()
+            ACTION_SEEK_SENTENCE -> seekSentence(intent.getIntExtra("index", 0))
+            ACTION_TOGGLE_FLOAT -> {
+                if (isFloating) hideFloat() else showFloat()
+                notifyState()
+            }
+            ACTION_TOGGLE_LOCK -> toggleLock()
+            ACTION_UNLOCK_FLOAT -> if (AppState.floatLocked) toggleLock()
+            ACTION_UPDATE_FLOAT_SETTINGS -> applyFloatStyle()
+            ACTION_UPDATE_TTS_PARAMS -> {
+                tts?.setSpeechRate(AppState.speed.coerceIn(0.5f, 2.0f))
+                tts?.setPitch(AppState.pitch.coerceIn(0.5f, 1.5f))
+                if (AppState.isPlaying) {
+                    activeUtteranceId = null
+                    tts?.stop()
+                    speakCurrent()
+                }
+            }
+            ACTION_SET_TIMER -> setTimer(intent.getIntExtra("minutes", 0))
+            ACTION_REINIT_TTS -> reinitTts()
+            ACTION_RESET_FLOAT_POS -> resetFloatPos()
+        }
+        return START_STICKY
+    }
+
+    private fun stopEverything() {
+        activeUtteranceId = null
+        tts?.stop()
+        AppState.isPlaying = false
+        AppState.isPaused = false
+        saveProgress()
+        hideFloat()
+        AppState.floatVisible = false
+        abandonFocus()
+        resumedOnFocusGain = false
+        mainHandler.removeCallbacks(timerRunnable)
+        AppState.timerEndAt = 0L
+        notifyState()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun reinitTts() {
+        isTtsReady = false
+        AppState.isTtsReady = false
+        activeUtteranceId = null
+        tts?.stop()
+        tts?.shutdown()
+        tts = null
+        tts = TextToSpeech(this, this)
+        notifyState()
+    }
+
+    private fun setTimer(minutes: Int) {
+        mainHandler.removeCallbacks(timerRunnable)
+        if (minutes <= 0) {
+            AppState.timerEndAt = 0L
+            showToast("已关闭定时关闭")
+        } else {
+            val ms = minutes * 60_000L
+            AppState.timerEndAt = System.currentTimeMillis() + ms
+            mainHandler.postDelayed(timerRunnable, ms)
+            showToast("将在 $minutes 分钟后暂停朗读")
+        }
+        notifyState()
+    }
+
+    private fun startForegroundWithNotification() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "朗读服务",
+                NotificationManager.IMPORTANCE_LOW
+            )
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        }
+        val notification = buildNotification()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIFY_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        } else {
+            startForeground(NOTIFY_ID, notification)
+        }
+    }
+
+    private fun buildNotification(): android.app.Notification {
+        val title = AppState.bookTitle
+        val chapterTitle = AppState.currentChapter()?.title ?: ""
+        val cur = AppState.currentSentence()
+        val statusText = when {
+            AppState.isParsing -> "正在解析小说并建立章节索引…"
+            AppState.isPlaying -> cur.take(40).ifBlank { "正在朗读" }
+            AppState.isPaused -> "已暂停"
+            AppState.chapters.isNotEmpty() -> "准备就绪"
+            else -> "桌面字幕服务运行中"
+        }
+        val contentTitle = if (chapterTitle.isNotBlank()) "$title · $chapterTitle" else title
+
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle(contentTitle)
+            .setContentText(statusText)
+            .setSmallIcon(R.drawable.ic_tts_notify)
+            .setOnlyAlertOnce(true)
+            .setOngoing(true)
+            .setContentIntent(activityPendingIntent())
+
+        builder.addAction(
+            android.R.drawable.ic_media_previous,
+            "上一句",
+            servicePendingIntent(ACTION_PREV_SENTENCE, 1)
+        )
+        builder.addAction(
+            if (AppState.isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+            if (AppState.isPlaying) "暂停" else "播放",
+            servicePendingIntent(ACTION_PLAY_PAUSE, 2)
+        )
+        builder.addAction(
+            android.R.drawable.ic_media_next,
+            "下一句",
+            servicePendingIntent(ACTION_NEXT_SENTENCE, 3)
+        )
+        builder.addAction(
+            android.R.drawable.ic_menu_close_clear_cancel,
+            "停止",
+            servicePendingIntent(ACTION_STOP, 4)
+        )
+        if (AppState.floatLocked) {
+            builder.addAction(
+                android.R.drawable.ic_lock_lock,
+                "解锁悬浮窗",
+                servicePendingIntent(ACTION_UNLOCK_FLOAT, 5)
+            )
+        }
+        return builder.build()
+    }
+
+    private fun servicePendingIntent(action: String, reqCode: Int): PendingIntent {
+        val i = Intent(this, TtsService::class.java).setAction(action)
+        return PendingIntent.getService(
+            this,
+            reqCode,
+            i,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun activityPendingIntent(): PendingIntent {
+        val i = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        return PendingIntent.getActivity(
+            this,
+            0,
+            i,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun updateNotification() {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(NOTIFY_ID, buildNotification())
+    }
+
+    private fun loadBookFromUri(uri: Uri, autoPlay: Boolean) {
+        AppState.isParsing = true
+        AppState.isPlaying = false
+        AppState.isPaused = false
+        activeUtteranceId = null
+        tts?.stop()
+        notifyState()
+
+        val uriStr = uri.toString()
+        ioExecutor.execute {
+            try {
+                val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw IllegalStateException("无法打开文件")
+                val text = decodeBytes(bytes)
+                val title = queryBookTitle(uri)
+                val parsed = parseChapters(text)
+                val saved = Prefs.getProgress(applicationContext, uriStr)
+                val chIdx = saved.first.coerceIn(0, (parsed.size - 1).coerceAtLeast(0))
+                val sentenceCount = parsed.getOrNull(chIdx)?.sentences?.size ?: 1
+                val sIdx = saved.second.coerceIn(0, (sentenceCount - 1).coerceAtLeast(0))
+
+                mainHandler.post {
+                    if (parsed.isEmpty()) {
+                        AppState.isParsing = false
+                        showToast("文件内容为空或无法读取")
+                        notifyState()
+                        return@post
+                    }
+                    AppState.bookUri = uriStr
+                    AppState.bookTitle = title
+                    AppState.chapters = parsed
+                    AppState.chapterIndex = chIdx
+                    AppState.sentenceIndex = sIdx
+                    AppState.isParsing = false
+                    saveProgress(uriStr, title)
+                    if (autoPlay) {
+                        if (Settings.canDrawOverlays(this) && !isFloating) {
+                            showFloat()
+                        }
+                        speakCurrent()
+                    } else {
+                        notifyState()
+                    }
+                }
+            } catch (e: Exception) {
+                mainHandler.post {
+                    AppState.isParsing = false
+                    showToast("读取失败：${e.message ?: "未知错误"}")
+                    notifyState()
+                }
+            }
+        }
+    }
+
+    private fun decodeBytes(bytes: ByteArray): String {
+        if (bytes.size >= 3 &&
+            bytes[0] == 0xEF.toByte() &&
+            bytes[1] == 0xBB.toByte() &&
+            bytes[2] == 0xBF.toByte()
+        ) {
+            return String(bytes, 3, bytes.size - 3, StandardCharsets.UTF_8)
+        }
+        return try {
+            val decoder = StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+            decoder.decode(ByteBuffer.wrap(bytes)).toString()
+        } catch (_: Exception) {
+            try {
+                String(bytes, Charset.forName("GBK"))
+            } catch (_: Exception) {
+                String(bytes, StandardCharsets.UTF_8)
+            }
+        }
+    }
+
+    private fun queryBookTitle(uri: Uri): String {
+        var name = ""
+        try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) name = c.getString(idx) ?: ""
+                }
+            }
+        } catch (_: Exception) {
+        }
+        if (name.isBlank()) name = uri.lastPathSegment ?: "未知小说"
+        return name.substringBeforeLast('.').ifBlank { "未知小说" }
+    }
+
+    private fun parseChapters(text: String): List<Chapter> {
+        val regex = Regex("(?m)^[ \\t　]*((第[0-9０-９一二三四五六七八九十百千万零两〇]{1,8}[章回节卷集部篇][^\\n\\r]{0,40})|(楔子|序章|前言|尾声|后记|番外)[^\\n\\r]{0,40})\\s*$")
+        val matches = regex.findAll(text).toList()
+        val chapters = ArrayList<Chapter>()
+
+        if (matches.size >= 2) {
+            if (matches.first().range.first > 0) {
+                val prefix = text.substring(0, matches.first().range.first).trim()
+                if (prefix.isNotEmpty()) {
+                    chapters.add(Chapter("前言", splitSentences(prefix)))
+                }
+            }
+            for (i in matches.indices) {
+                val start = matches[i].range.last + 1
+                val end = if (i + 1 < matches.size) matches[i + 1].range.first else text.length
+                val title = matches[i].groupValues[1].trim().ifBlank { "第${i + 1}章" }
+                val content = text.substring(start, end).trim()
+                val sents = splitSentences(content).ifEmpty { listOf("（本章无正文）") }
+                chapters.add(Chapter(title, sents))
+            }
+        } else {
+            val sents = splitSentences(text)
+            if (sents.size <= 500) {
+                chapters.add(Chapter("正文", sents.ifEmpty { listOf("（文件内容为空）") }))
+            } else {
+                var idx = 0
+                var part = 1
+                while (idx < sents.size) {
+                    val end = minOf(idx + 300, sents.size)
+                    chapters.add(Chapter("第${part}节", sents.subList(idx, end)))
+                    idx = end
+                    part++
+                }
+            }
+        }
+        return chapters
+    }
+
+    private fun splitSentences(text: String): List<String> {
+        val raw = text.split(Regex("(?<=[。！？!?…；;\\n\\r])"))
+        val result = ArrayList<String>()
+        for (part in raw) {
+            val s = part.trim()
+            if (s.isEmpty()) continue
+            if (s.length <= 600) {
+                result.add(s)
+            } else {
+                var start = 0
+                while (start < s.length) {
+                    var end = minOf(start + 500, s.length)
+                    if (end < s.length) {
+                        val lastPunct = s.lastIndexOfAny(
+                            charArrayOf('，', ',', '、', ' ', '。', '！', '？', '；', ';'),
+                            end - 1
+                        )
+                        if (lastPunct > start + 100) end = lastPunct + 1
+                    }
+                    val piece = s.substring(start, end).trim()
+                    if (piece.isNotEmpty()) result.add(piece)
+                    start = end
+                }
+            }
+        }
+        return result
+    }
+
+    private fun saveProgress(uri: String? = AppState.bookUri, title: String? = AppState.bookTitle) {
+        Prefs.saveProgress(
+            applicationContext,
+            uri,
+            title,
+            AppState.chapterIndex,
+            AppState.sentenceIndex
+        )
+    }
+
+    private fun prevSentence() {
+        if (AppState.chapters.isEmpty()) {
+            showToast("请先加载小说")
+            return
+        }
+        val ch = AppState.currentChapter() ?: return
+        if (AppState.sentenceIndex > 0) {
+            AppState.sentenceIndex--
+        } else if (AppState.chapterIndex > 0) {
+            AppState.chapterIndex--
+            AppState.sentenceIndex = (AppState.chapters[AppState.chapterIndex].sentences.size - 1).coerceAtLeast(0)
+        } else {
+            showToast("已经是第一句")
+            return
+        }
+        afterManualJump()
+    }
+
+    private fun nextSentence() {
+        if (AppState.chapters.isEmpty()) {
+            showToast("请先加载小说")
+            return
+        }
+        val ch = AppState.currentChapter() ?: return
+        if (AppState.sentenceIndex + 1 < ch.sentences.size) {
+            AppState.sentenceIndex++
+        } else if (AppState.chapterIndex + 1 < AppState.chapters.size) {
+            AppState.chapterIndex++
+            AppState.sentenceIndex = 0
+        } else {
+            showToast("已经是最后一句")
+            return
+        }
+        afterManualJump()
+    }
+
+    private fun prevChapter() {
+        if (AppState.chapters.isEmpty()) {
+            showToast("请先加载小说")
+            return
+        }
+        if (AppState.chapterIndex > 0) {
+            AppState.chapterIndex--
+            AppState.sentenceIndex = 0
+            afterManualJump()
+        } else {
+            showToast("已经是第一章")
+        }
+    }
+
+    private fun nextChapter() {
+        if (AppState.chapters.isEmpty()) {
+            showToast("请先加载小说")
+            return
+        }
+        if (AppState.chapterIndex + 1 < AppState.chapters.size) {
+            AppState.chapterIndex++
+            AppState.sentenceIndex = 0
+            afterManualJump()
+        } else {
+            showToast("已经是最后一章")
+        }
+    }
+
+    private fun seekSentence(index: Int) {
+        val ch = AppState.currentChapter() ?: return
+        if (ch.sentences.isEmpty()) return
+        AppState.sentenceIndex = index.coerceIn(0, ch.sentences.size - 1)
+        afterManualJump()
+    }
+
+    private fun afterManualJump() {
+        saveProgress()
+        if (AppState.isPlaying) {
+            activeUtteranceId = null
+            tts?.stop()
+            speakCurrent()
+        } else {
+            AppState.isPaused = true
+            updateFloatContent()
+            updateNotification()
+            notifyState()
+        }
+    }
+
+    private fun notifyState() {
+        updateFloatContent()
+        updateNotification()
+        val i = Intent(AppState.ACTION_STATE_CHANGED)
+        i.setPackage(packageName)
+        sendBroadcast(i)
+    }
+
+    private fun updateFloatContent() {
+        val cur = AppState.currentSentence()
+        val next = AppState.nextSentence()
+        val next2 = AppState.nextNextSentence()
+        mainHandler.post {
+            tvCurrent?.text = if (cur.isBlank()) "等待朗读…" else cur
+            val lines = AppState.lineCount.coerceIn(1, 3)
+            if (lines >= 2 && next.isNotBlank()) {
+                tvNext?.visibility = View.VISIBLE
+                tvNext?.text = next
+            } else {
+                tvNext?.visibility = View.GONE
+            }
+            if (lines >= 3 && next2.isNotBlank()) {
+                tvNext2?.visibility = View.VISIBLE
+                tvNext2?.text = next2
+            } else {
+                tvNext2?.visibility = View.GONE
+            }
+        }
+    }
+
+    private fun showFloat() {
+        if (floatView != null) return
+        if (!Settings.canDrawOverlays(this)) {
+            showToast("请先授予悬浮窗权限")
+            return
+        }
+        val view = LayoutInflater.from(this).inflate(R.layout.floating_window, null)
+        floatView = view
+        tvCurrent = view.findViewById(R.id.tvCurrent)
+        tvNext = view.findViewById(R.id.tvNext)
+        tvNext2 = view.findViewById(R.id.tvNext2)
+        btnFloatPrev = view.findViewById(R.id.btnFloatPrev)
+        btnFloatPlay = view.findViewById(R.id.btnFloatPlay)
+        btnFloatNext = view.findViewById(R.id.btnFloatNext)
+        btnFloatLock = view.findViewById(R.id.btnFloatLock)
+
+        btnFloatPrev?.setOnClickListener { prevSentence() }
+        btnFloatPlay?.setOnClickListener { togglePlayPause() }
+        btnFloatNext?.setOnClickListener { nextSentence() }
+        btnFloatLock?.setOnClickListener { toggleLock() }
+
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+
+        val sz = screenSize()
+        val widthPx = dp(AppState.floatWidthDp.coerceIn(160, 360))
+        var initX = AppState.floatX
+        var initY = AppState.floatY
+        if (initX < 0 || initX > sz.x) initX = (sz.x - widthPx - dp(12)).coerceAtLeast(dp(8))
+        if (initY < 0 || initY > sz.y) initY = (sz.y / 4).coerceAtLeast(dp(48))
+
+        var flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        if (AppState.floatLocked) {
+            flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        }
+
+        val params = WindowManager.LayoutParams(
+            widthPx,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            type,
+            flags,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = initX
+            y = initY
+        }
+        floatParams = params
+        isFloating = true
+        AppState.floatVisible = true
+
+        view.setOnTouchListener(object : View.OnTouchListener {
+            private var downRawX = 0f
+            private var downRawY = 0f
+            private var startX = 0
+            private var startY = 0
+            private var moved = false
+
+            override fun onTouch(v: View, event: MotionEvent): Boolean {
+                if (AppState.floatLocked) return false
+                val p = floatParams ?: return false
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downRawX = event.rawX
+                        downRawY = event.rawY
+                        startX = p.x
+                        startY = p.y
+                        moved = false
+                        return true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = (event.rawX - downRawX).toInt()
+                        val dy = (event.rawY - downRawY).toInt()
+                        if (abs(dx) > dp(4) || abs(dy) > dp(4)) moved = true
+                        if (moved) {
+                            val screen = screenSize()
+                            val w = v.width.coerceAtLeast(dp(100))
+                            val h = v.height.coerceAtLeast(dp(40))
+                            p.x = (startX + dx).coerceIn(
+                                dp(4),
+                                (screen.x - w - dp(4)).coerceAtLeast(dp(4))
+                            )
+                            p.y = (startY + dy).coerceIn(
+                                dp(8),
+                                (screen.y - h - dp(48)).coerceAtLeast(dp(8))
+                            )
+                            try {
+                                windowManager.updateViewLayout(v, p)
+                            } catch (_: Exception) {
+                            }
+                        }
+                        return true
+                    }
+                    MotionEvent.ACTION_UP,
+                    MotionEvent.ACTION_CANCEL -> {
+                        if (moved) snapToEdge()
+                        return true
+                    }
+                }
+                return false
+            }
+        })
+
+        windowManager.addView(view, params)
+        applyFloatStyle()
+        view.post {
+            val screen = screenSize()
+            val w = view.width.coerceAtLeast(widthPx)
+            val h = view.height.coerceAtLeast(dp(40))
+            if (params.x + w > screen.x) {
+                params.x = (screen.x - w - dp(8)).coerceAtLeast(dp(8))
+            }
+            if (params.y + h > screen.y - dp(48)) {
+                params.y = (screen.y - h - dp(48)).coerceAtLeast(dp(48))
+            }
+            try {
+                windowManager.updateViewLayout(view, params)
+            } catch (_: Exception) {
+            }
+            saveFloatPosition()
+        }
+    }
+
+    private fun applyFloatStyle() {
+        val view = floatView ?: return
+        val params = floatParams ?: return
+        val theme = AppState.floatThemes.getOrElse(AppState.floatThemeIndex) {
+            AppState.floatThemes[0]
+        }
+        val alpha = AppState.floatAlphaPercent.coerceIn(20, 100) * 255 / 100
+        val bgColor = ((theme.bgColor and 0x00FFFFFF) or (alpha shl 24))
+        val bg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(16).toFloat()
+            setColor(bgColor)
+            setStroke(dp(1), 0x44FFFFFF)
+        }
+        view.background = bg
+        params.width = dp(AppState.floatWidthDp.coerceIn(160, 360))
+        params.height = WindowManager.LayoutParams.WRAP_CONTENT
+
+        tvCurrent?.apply {
+            textSize = AppState.floatFontSize.coerceIn(12, 28).toFloat()
+            setTextColor(theme.textCurrent)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        tvNext?.apply {
+            textSize = (AppState.floatFontSize - 2).coerceAtLeast(10).toFloat()
+            setTextColor(theme.textNext)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        tvNext2?.apply {
+            textSize = (AppState.floatFontSize - 4).coerceAtLeast(9).toFloat()
+            setTextColor(theme.textNext2)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        btnFloatLock?.setTextColor(theme.accent)
+        btnFloatPlay?.setTextColor(theme.textCurrent)
+        btnFloatPrev?.setTextColor(theme.textNext)
+        btnFloatNext?.setTextColor(theme.textNext)
+
+        updateFloatLockUi()
+        updateFloatContent()
+        if (isFloating) {
+            try {
+                windowManager.updateViewLayout(view, params)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun updateFloatLockUi() {
+        val locked = AppState.floatLocked
+        val showControls = !locked
+        btnFloatPrev?.visibility = if (showControls) View.VISIBLE else View.GONE
+        btnFloatPlay?.visibility = if (showControls) View.VISIBLE else View.GONE
+        btnFloatNext?.visibility = if (showControls) View.VISIBLE else View.GONE
+        btnFloatLock?.text = if (locked) "🔒" else "🔓"
+        updateFloatPlayButton()
+    }
+
+    private fun updateFloatPlayButton() {
+        btnFloatPlay?.text = if (AppState.isPlaying) "⏸" else "▶"
+    }
+
+    private fun toggleLock() {
+        if (!isFloating) {
+            showFloat()
+            return
+        }
+        AppState.floatLocked = !AppState.floatLocked
+        Prefs.saveSettings(this)
+
+        val p = floatParams
+        if (p != null) {
+            p.flags = if (AppState.floatLocked) {
+                p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            } else {
+                p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            }
+            try {
+                windowManager.updateViewLayout(floatView, p)
+            } catch (_: Exception) {
+            }
+        }
+
+        updateFloatLockUi()
+        notifyState()
+        showToast(
+            if (AppState.floatLocked) {
+                "悬浮窗已锁定并穿透：可通过通知栏“解锁悬浮窗”或回到 App 解锁"
+            } else {
+                "悬浮窗已解锁：可拖动和点击按钮"
+            }
+        )
+    }
+
+    private fun snapToEdge() {
+        val view = floatView ?: return
+        val p = floatParams ?: return
+        val screen = screenSize()
+        val w = view.width.coerceAtLeast(dp(100))
+        val margin = dp(8)
+        p.x = if (p.x + w / 2 < screen.x / 2) margin else (screen.x - w - margin).coerceAtLeast(margin)
+        try {
+            windowManager.updateViewLayout(view, p)
+        } catch (_: Exception) {
+        }
+        saveFloatPosition()
+    }
+
+    private fun saveFloatPosition() {
+        val p = floatParams ?: return
+        AppState.floatX = p.x
+        AppState.floatY = p.y
+        Prefs.saveSettings(this)
+    }
+
+    private fun resetFloatPos() {
+        AppState.floatX = -1
+        AppState.floatY = -1
+        Prefs.saveSettings(this)
+        if (isFloating && floatView != null && floatParams != null) {
+            val screen = screenSize()
+            val w = dp(AppState.floatWidthDp.coerceIn(160, 360))
+            val p = floatParams!!
+            p.x = (screen.x - w - dp(12)).coerceAtLeast(dp(8))
+            p.y = (screen.y / 4).coerceAtLeast(dp(48))
+            try {
+                windowManager.updateViewLayout(floatView, p)
+            } catch (_: Exception) {
+            }
+            saveFloatPosition()
+        }
+        showToast("悬浮窗位置已重置")
+    }
+
+    private fun hideFloat() {
+        val v = floatView
+        if (v != null) {
+            try {
+                windowManager.removeView(v)
+            } catch (_: Exception) {
+            }
+        }
+        floatView = null
+        tvCurrent = null
+        tvNext = null
+        tvNext2 = null
+        btnFloatPrev = null
+        btnFloatPlay = null
+        btnFloatNext = null
+        btnFloatLock = null
+        floatParams = null
+        isFloating = false
+        AppState.floatVisible = false
+    }
+
+    private fun screenSize(): Point {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val b = windowManager.currentWindowMetrics.bounds
+            Point(b.width(), b.height())
+        } else {
+            val dm = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay.getRealMetrics(dm)
+            Point(dm.widthPixels, dm.heightPixels)
+        }
+    }
+
+    private fun dp(v: Int): Int =
+        (v * resources.displayMetrics.density + 0.5f).toInt()
+
+    private fun showToast(msg: String) {
+        mainHandler.post {
+            Toast.makeText(applicationContext, msg, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        mainHandler.post {
+            if (isFloating && floatView != null && floatParams != null) {
+                val screen = screenSize()
+                val p = floatParams!!
+                val w = floatView?.width ?: dp(AppState.floatWidthDp)
+                val h = floatView?.height ?: dp(80)
+                p.x = p.x.coerceIn(dp(4), (screen.x - w - dp(4)).coerceAtLeast(dp(4)))
+                p.y = p.y.coerceIn(dp(8), (screen.y - h - dp(48)).coerceAtLeast(dp(8)))
+                try {
+                    windowManager.updateViewLayout(floatView, p)
+                } catch (_: Exception) {
+                }
+                saveFloatPosition()
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        AppState.serviceRunning = false
+        mainHandler.removeCallbacksAndMessages(null)
+        try {
+            unregisterReceiver(noisyReceiver)
+        } catch (_: Exception) {
+        }
+        hideFloat()
+        activeUtteranceId = null
+        tts?.stop()
+        tts?.shutdown()
+        abandonFocus()
+        ioExecutor.shutdownNow()
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    companion object {
+        const val ACTION_LOAD_URI = "ACTION_LOAD_URI"
+        const val ACTION_PLAY_PAUSE = "ACTION_PLAY_PAUSE"
+        const val ACTION_PAUSE = "ACTION_PAUSE"
+        const val ACTION_RESUME = "ACTION_RESUME"
+        const val ACTION_STOP = "ACTION_STOP"
+        const val ACTION_PREV_SENTENCE = "ACTION_PREV_SENTENCE"
+        const val ACTION_NEXT_SENTENCE = "ACTION_NEXT_SENTENCE"
+        const val ACTION_PREV_CHAPTER = "ACTION_PREV_CHAPTER"
+        const val ACTION_NEXT_CHAPTER = "ACTION_NEXT_CHAPTER"
+        const val ACTION_SEEK_SENTENCE = "ACTION_SEEK_SENTENCE"
+        const val ACTION_TOGGLE_FLOAT = "ACTION_TOGGLE_FLOAT"
+        const val ACTION_TOGGLE_LOCK = "ACTION_TOGGLE_LOCK"
+        const val ACTION_UNLOCK_FLOAT = "ACTION_UNLOCK_FLOAT"
+        const val ACTION_UPDATE_FLOAT_SETTINGS = "ACTION_UPDATE_FLOAT_SETTINGS"
+        const val ACTION_UPDATE_TTS_PARAMS = "ACTION_UPDATE_TTS_PARAMS"
+        const val ACTION_SET_TIMER = "ACTION_SET_TIMER"
+        const val ACTION_REINIT_TTS = "ACTION_REINIT_TTS"
+        const val ACTION_RESET_FLOAT_POS = "ACTION_RESET_FLOAT_POS"
+    }
+}
