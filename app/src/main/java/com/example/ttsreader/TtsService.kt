@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
+import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Point
 import android.graphics.drawable.GradientDrawable
@@ -28,12 +29,14 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.text.TextUtils
 import android.util.DisplayMetrics
+import android.util.TypedValue
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
@@ -49,17 +52,24 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
     private var activeUtteranceId: String? = null
 
     private lateinit var windowManager: WindowManager
+
     private var floatView: View? = null
     private var floatParams: WindowManager.LayoutParams? = null
+    private var floatControls: View? = null
     private var tvCurrent: TextView? = null
     private var tvNext: TextView? = null
     private var tvNext2: TextView? = null
-    private var btnFloatPrev: TextView? = null
-    private var btnFloatPlay: TextView? = null
-    private var btnFloatNext: TextView? = null
-    private var btnFloatLock: TextView? = null
     private var isFloating = false
 
+    // 面板外侧的透明控制条（上一句 / 播放 / 下一句 / 锁）
+    private var controlBarView: LinearLayout? = null
+    private var controlBarParams: WindowManager.LayoutParams? = null
+    private var cbPrev: TextView? = null
+    private var cbPlay: TextView? = null
+    private var cbNext: TextView? = null
+    private var cbLock: TextView? = null
+
+    // 锁定后独立小锁
     private var lockView: View? = null
     private var lockParams: WindowManager.LayoutParams? = null
 
@@ -174,7 +184,7 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             mainHandler.post {
                 AppState.isPlaying = true
                 AppState.isPaused = false
-                updateFloatPlayButton()
+                updatePlayButtons()
                 updateNotification()
             }
         }
@@ -233,7 +243,7 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             AppState.isPaused = false
             activeUtteranceId = null
             saveProgress()
-            updateFloatPlayButton()
+            updatePlayButtons()
             showToast("全书朗读完成")
             notifyState()
         }
@@ -286,7 +296,7 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             resumedOnFocusGain = false
             abandonFocus()
         }
-        updateFloatPlayButton()
+        updatePlayButtons()
         notifyState()
     }
 
@@ -740,8 +750,22 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             } else {
                 tvNext2?.visibility = View.GONE
             }
+            if (isFloating) {
+                floatView?.post {
+                    positionControlBar()
+                    positionLockHandle()
+                }
+            }
         }
     }
+
+    private fun overlayType(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
 
     private fun showFloat() {
         if (floatView != null) return
@@ -751,27 +775,22 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         }
         val view = LayoutInflater.from(this).inflate(R.layout.floating_window, null)
         floatView = view
+
+        // 面板里的原控制栏永久隐藏，按钮全部移到面板外
+        floatControls = view.findViewById(R.id.floatControls)
+        floatControls?.visibility = View.GONE
+
         tvCurrent = view.findViewById(R.id.tvCurrent)
         tvNext = view.findViewById(R.id.tvNext)
         tvNext2 = view.findViewById(R.id.tvNext2)
-        btnFloatPrev = view.findViewById(R.id.btnFloatPrev)
-        btnFloatPlay = view.findViewById(R.id.btnFloatPlay)
-        btnFloatNext = view.findViewById(R.id.btnFloatNext)
-        btnFloatLock = view.findViewById(R.id.btnFloatLock)
 
-        btnFloatPrev?.setOnClickListener { prevSentence() }
-        btnFloatPlay?.setOnClickListener { togglePlayPause() }
-        btnFloatNext?.setOnClickListener { nextSentence() }
-        btnFloatLock?.setOnClickListener { toggleLock() }
-
-        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        } else {
-            WindowManager.LayoutParams.TYPE_PHONE
-        }
+        // 面板内旧按钮仍绑定事件，但已隐藏
+        view.findViewById<TextView>(R.id.btnFloatPrev)?.setOnClickListener { prevSentence() }
+        view.findViewById<TextView>(R.id.btnFloatPlay)?.setOnClickListener { togglePlayPause() }
+        view.findViewById<TextView>(R.id.btnFloatNext)?.setOnClickListener { nextSentence() }
+        view.findViewById<TextView>(R.id.btnFloatLock)?.setOnClickListener { toggleLock() }
 
         val sz = screenSize()
-        // 宽度上限提高到 800dp，适配大屏平板
         val widthPx = dp(AppState.floatWidthDp.coerceIn(160, 800))
         var initX = AppState.floatX
         var initY = AppState.floatY
@@ -786,7 +805,7 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         val params = WindowManager.LayoutParams(
             widthPx,
             WindowManager.LayoutParams.WRAP_CONTENT,
-            type,
+            overlayType(),
             flags,
             PixelFormat.TRANSLUCENT
         ).apply {
@@ -837,6 +856,7 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
                                 windowManager.updateViewLayout(v, p)
                             } catch (_: Exception) {
                             }
+                            positionControlBar()
                         }
                         return true
                     }
@@ -852,9 +872,13 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
 
         windowManager.addView(view, params)
         applyFloatStyle()
+
         if (AppState.floatLocked) {
             showLockHandle()
+        } else {
+            showControlBar()
         }
+
         view.post {
             val screen = screenSize()
             val w = view.width.coerceAtLeast(widthPx)
@@ -870,9 +894,8 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             } catch (_: Exception) {
             }
             saveFloatPosition()
-            if (AppState.floatLocked) {
-                positionLockHandle()
-            }
+            positionControlBar()
+            positionLockHandle()
         }
     }
 
@@ -893,17 +916,17 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         }
         view.background = bg
 
-        // 宽度上限 800dp
         val newWidthPx = dp(AppState.floatWidthDp.coerceIn(160, 800))
         params.width = newWidthPx
         params.height = WindowManager.LayoutParams.WRAP_CONTENT
 
-        // 加宽后如果超出右边界，自动往左收，避免跑出屏幕
         val screen = screenSize()
         if (params.x + newWidthPx > screen.x) {
             params.x = (screen.x - newWidthPx - dp(8)).coerceAtLeast(dp(8))
         }
         saveFloatPosition()
+
+        floatControls?.visibility = View.GONE
 
         tvCurrent?.apply {
             textSize = AppState.floatFontSize.coerceIn(12, 28).toFloat()
@@ -923,41 +946,165 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
         }
-        btnFloatLock?.setTextColor(theme.accent)
-        btnFloatPlay?.setTextColor(theme.textCurrent)
-        btnFloatPrev?.setTextColor(theme.textNext)
-        btnFloatNext?.setTextColor(theme.textNext)
 
-        updateFloatLockUi()
+        updateControlBarStyle()
         updateFloatContent()
+
         if (isFloating) {
             try {
                 windowManager.updateViewLayout(view, params)
             } catch (_: Exception) {
             }
         }
-        if (AppState.floatLocked && lockView != null) {
-            updateLockHandleStyle()
+        view.post {
+            positionControlBar()
             positionLockHandle()
         }
     }
 
-    private fun updateFloatLockUi() {
-        val locked = AppState.floatLocked
-        val showControls = !locked
-        btnFloatPrev?.visibility = if (showControls) View.VISIBLE else View.GONE
-        btnFloatPlay?.visibility = if (showControls) View.VISIBLE else View.GONE
-        btnFloatNext?.visibility = if (showControls) View.VISIBLE else View.GONE
-        btnFloatLock?.text = if (locked) "🔒" else "🔓"
-        updateFloatPlayButton()
+    private fun makeControlButton(text: String): TextView {
+        val size = dp(38)
+        return TextView(this).apply {
+            this.text = text
+            textSize = 18f
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, 0)
+            layoutParams = LinearLayout.LayoutParams(size, size).apply {
+                marginEnd = dp(4)
+            }
+            isClickable = true
+            isFocusable = true
+            setBackgroundColor(Color.TRANSPARENT)
+            setShadowLayer(4f, 0f, 1f, Color.BLACK)
+        }
     }
 
-    private fun updateFloatPlayButton() {
+    private fun showControlBar() {
+        if (controlBarView != null) {
+            positionControlBar()
+            return
+        }
+        if (!Settings.canDrawOverlays(this)) return
+
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.TRANSPARENT)
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+        }
+
+        cbPrev = makeControlButton("⏮").also {
+            it.setOnClickListener { prevSentence() }
+        }
+        cbPlay = makeControlButton("▶").also {
+            it.setOnClickListener { togglePlayPause() }
+        }
+        cbNext = makeControlButton("⏭").also {
+            it.setOnClickListener { nextSentence() }
+        }
+        cbLock = makeControlButton("🔓").also {
+            it.setOnClickListener { toggleLock() }
+        }
+
+        bar.addView(cbPrev)
+        bar.addView(cbPlay)
+        bar.addView(cbNext)
+        bar.addView(cbLock)
+
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+        }
+
+        controlBarView = bar
+        controlBarParams = lp
+        windowManager.addView(bar, lp)
+        updateControlBarStyle()
+        updatePlayButtons()
+        bar.post { positionControlBar() }
+    }
+
+    private fun hideControlBar() {
+        controlBarView?.let {
+            try {
+                windowManager.removeView(it)
+            } catch (_: Exception) {
+            }
+        }
+        controlBarView = null
+        controlBarParams = null
+        cbPrev = null
+        cbPlay = null
+        cbNext = null
+        cbLock = null
+    }
+
+    private fun updateControlBarStyle() {
+        val theme = AppState.floatThemes.getOrElse(AppState.floatThemeIndex) {
+            AppState.floatThemes[0]
+        }
+        cbPrev?.setTextColor(theme.textNext)
+        cbPlay?.setTextColor(theme.textCurrent)
+        cbNext?.setTextColor(theme.textNext)
+        cbLock?.setTextColor(theme.accent)
+    }
+
+    private fun updatePlayButtons() {
+        cbPlay?.text = if (AppState.isPlaying) "⏸" else "▶"
         btnFloatPlay?.text = if (AppState.isPlaying) "⏸" else "▶"
     }
 
+    private fun positionControlBar() {
+        val bar = controlBarView ?: return
+        val lp = controlBarParams ?: return
+        val fv = floatView ?: return
+        val fp = floatParams ?: return
+        if (!isFloating || AppState.floatLocked) return
+
+        val screen = screenSize()
+
+        val panelW = if (fp.width > 0) fp.width else fv.width.coerceAtLeast(dp(120))
+        val panelH = if (fv.height > 0) fv.height else dp(60)
+        val panelX = fp.x
+        val panelY = fp.y
+
+        bar.measure(
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        )
+        val barW = bar.measuredWidth.coerceAtLeast(dp(170))
+        val barH = bar.measuredHeight.coerceAtLeast(dp(42))
+        val gap = dp(6)
+
+        var cx = panelX + (panelW - barW) / 2
+        cx = cx.coerceIn(dp(4), (screen.x - barW - dp(4)).coerceAtLeast(dp(4)))
+
+        var cy = panelY + panelH + gap
+        if (cy + barH > screen.y - dp(16)) {
+            cy = panelY - barH - gap
+        }
+        if (cy < dp(8)) {
+            cy = (panelY + panelH + gap).coerceAtMost((screen.y - barH - dp(8)).coerceAtLeast(dp(8)))
+        }
+
+        lp.x = cx
+        lp.y = cy
+        try {
+            windowManager.updateViewLayout(bar, lp)
+        } catch (_: Exception) {
+        }
+    }
+
     private fun showLockHandle() {
-        if (lockView != null) return
+        if (lockView != null) {
+            positionLockHandle()
+            return
+        }
         if (!Settings.canDrawOverlays(this)) return
 
         val size = dp(40)
@@ -978,15 +1125,10 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             elevation = dp(4).toFloat()
         }
 
-        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        } else {
-            WindowManager.LayoutParams.TYPE_PHONE
-        }
         val lp = WindowManager.LayoutParams(
             size,
             size,
-            type,
+            overlayType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
@@ -995,6 +1137,10 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
 
         val gesture = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent): Boolean = true
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                showToast("双击小锁解锁")
+                return true
+            }
             override fun onDoubleTap(e: MotionEvent): Boolean {
                 toggleLock()
                 return true
@@ -1026,17 +1172,42 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         lv.setTextColor(theme.accent)
     }
 
+    // 小锁放在面板外侧：优先右侧外，其次上方外，再下方外
     private fun positionLockHandle() {
+        val lv = lockView ?: return
         val lp = lockParams ?: return
-        val p = floatParams ?: return
+        val fv = floatView ?: return
+        val fp = floatParams ?: return
+        if (!isFloating || !AppState.floatLocked) return
+
         val screen = screenSize()
         val size = dp(40)
-        val x = (p.x + p.width - size).coerceIn(dp(4), (screen.x - size - dp(4)).coerceAtLeast(dp(4)))
-        val y = (p.y + dp(4)).coerceIn(dp(8), (screen.y - size - dp(48)).coerceAtLeast(dp(8)))
+        val gap = dp(6)
+
+        val panelW = if (fp.width > 0) fp.width else fv.width.coerceAtLeast(dp(120))
+        val panelH = if (fv.height > 0) fv.height else dp(60)
+        val panelX = fp.x
+        val panelY = fp.y
+
+        var x = panelX + panelW + gap
+        var y = panelY
+
+        if (x + size > screen.x - dp(4)) {
+            x = panelX + panelW - size
+            y = panelY - size - gap
+        }
+        if (y < dp(8)) {
+            x = panelX + panelW - size
+            y = panelY + panelH + gap
+        }
+
+        x = x.coerceIn(dp(4), (screen.x - size - dp(4)).coerceAtLeast(dp(4)))
+        y = y.coerceIn(dp(8), (screen.y - size - dp(16)).coerceAtLeast(dp(8)))
+
         lp.x = x
         lp.y = y
         try {
-            lockView?.let { windowManager.updateViewLayout(it, lp) }
+            windowManager.updateViewLayout(lv, lp)
         } catch (_: Exception) {
         }
     }
@@ -1073,21 +1244,20 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             }
         }
 
-        updateFloatLockUi()
         if (AppState.floatLocked) {
+            hideControlBar()
             showLockHandle()
-            positionLockHandle()
+            floatView?.post { positionLockHandle() }
+            showToast("已锁定穿透：双击面板外小锁解锁，或通知栏解锁")
         } else {
             hideLockHandle()
+            showControlBar()
+            floatView?.post {
+                positionControlBar()
+            }
+            showToast("已解锁：可拖动面板和点击外侧图标")
         }
         notifyState()
-        showToast(
-            if (AppState.floatLocked) {
-                "悬浮窗已锁定穿透：双击右上角小锁可解锁，也可在通知栏解锁"
-            } else {
-                "悬浮窗已解锁：可拖动和点击按钮"
-            }
-        )
     }
 
     private fun snapToEdge() {
@@ -1102,9 +1272,8 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         } catch (_: Exception) {
         }
         saveFloatPosition()
-        if (AppState.floatLocked) {
-            positionLockHandle()
-        }
+        positionControlBar()
+        positionLockHandle()
     }
 
     private fun saveFloatPosition() {
@@ -1129,14 +1298,14 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             } catch (_: Exception) {
             }
             saveFloatPosition()
-            if (AppState.floatLocked) {
-                positionLockHandle()
-            }
+            positionControlBar()
+            positionLockHandle()
         }
         showToast("悬浮窗位置已重置")
     }
 
     private fun hideFloat() {
+        hideControlBar()
         hideLockHandle()
         val v = floatView
         if (v != null) {
@@ -1149,10 +1318,7 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         tvCurrent = null
         tvNext = null
         tvNext2 = null
-        btnFloatPrev = null
-        btnFloatPlay = null
-        btnFloatNext = null
-        btnFloatLock = null
+        floatControls = null
         floatParams = null
         isFloating = false
         AppState.floatVisible = false
@@ -1194,9 +1360,8 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
                 } catch (_: Exception) {
                 }
                 saveFloatPosition()
-                if (AppState.floatLocked) {
-                    positionLockHandle()
-                }
+                positionControlBar()
+                positionLockHandle()
             }
         }
     }
