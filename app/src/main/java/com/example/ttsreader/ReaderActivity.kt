@@ -9,7 +9,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import android.view.GestureDetector
 import android.view.MotionEvent
 import android.widget.Button
 import android.widget.ScrollView
@@ -44,6 +43,9 @@ class ReaderActivity : AppCompatActivity() {
     private lateinit var btnReaderNextChapter: Button
     private lateinit var btnReaderFloat: Button
 
+    private var touchDownX = 0f
+    private var touchDownY = 0f
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ioExecutor = Executors.newSingleThreadExecutor()
 
@@ -52,8 +54,6 @@ class ReaderActivity : AppCompatActivity() {
             updatePlayButton()
         }
     }
-
-    private lateinit var gestureDetector: GestureDetector
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -70,7 +70,7 @@ class ReaderActivity : AppCompatActivity() {
 
         bindViews()
         setupListeners()
-        setupGesture()
+        setupTouchSwipe()
         loadBook()
     }
 
@@ -118,29 +118,22 @@ class ReaderActivity : AppCompatActivity() {
         }
     }
 
-    private fun setupGesture() {
-        gestureDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
-            override fun onDown(e: MotionEvent): Boolean = false
-
-            override fun onFling(
-                e1: MotionEvent?,
-                e2: MotionEvent?,
-                velocityX: Float,
-                velocityY: Float
-            ): Boolean {
-                if (e1 == null || e2 == null) return false
-                val dx = e2.x - e1.x
-                val dy = e2.y - e1.y
-                if (abs(dx) > abs(dy) && abs(velocityX) > 800 && abs(dx) > 60) {
-                    if (dx < 0) nextPage() else prevPage()
-                    return true
-                }
-                return false
-            }
-        })
-
+    // 不用 GestureDetector，直接监听左右滑动
+    private fun setupTouchSwipe() {
         scrollPage.setOnTouchListener { _, event ->
-            gestureDetector.onTouchEvent(event)
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    touchDownX = event.x
+                    touchDownY = event.y
+                }
+                MotionEvent.ACTION_UP -> {
+                    val dx = event.x - touchDownX
+                    val dy = event.y - touchDownY
+                    if (abs(dx) > 80 && abs(dx) > abs(dy) * 1.5f) {
+                        if (dx < 0) nextPage() else prevPage()
+                    }
+                }
+            }
             false
         }
     }
