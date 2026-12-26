@@ -284,7 +284,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupFloatSettingViews() {
         seekFontSize.max = 16
-        seekFloatWidth.max = 200
+        // 宽度从 160dp 到 800dp，方便平板使用
+        seekFloatWidth.max = 640
         seekFloatAlpha.max = 80
         seekCornerRadius.max = 32
 
@@ -570,7 +571,8 @@ class MainActivity : AppCompatActivity() {
 
         seekFontSize.progress = (AppState.floatFontSize - 12).coerceIn(0, 16)
         tvFontSizeVal.text = "${AppState.floatFontSize}sp"
-        seekFloatWidth.progress = (AppState.floatWidthDp - 160).coerceIn(0, 200)
+        // 宽度进度 0~640，对应 160~800dp
+        seekFloatWidth.progress = (AppState.floatWidthDp - 160).coerceIn(0, 640)
         tvWidthVal.text = "${AppState.floatWidthDp}dp"
         seekFloatAlpha.progress = (AppState.floatAlphaPercent - 20).coerceIn(0, 80)
         tvAlphaVal.text = "${AppState.floatAlphaPercent}%"
