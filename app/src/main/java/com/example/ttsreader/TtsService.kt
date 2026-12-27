@@ -54,32 +54,27 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
 
     private lateinit var windowManager: WindowManager
 
-    // 展开后的主面板
     private var floatView: View? = null
     private var floatParams: WindowManager.LayoutParams? = null
-    private var floatControls: View? = null
-    private var tvCurrent: TextView? = null
-    private var tvNext: TextView? = null
-    private var tvNext2: TextView? = null
-    private var tvNext3: TextView? = null
-    private var tvNext4: TextView? = null
+    private var tvCurrent: StrokeTextView? = null
+    private var tvNext: StrokeTextView? = null
+    private var tvNext2: StrokeTextView? = null
+    private var tvNext3: StrokeTextView? = null
+    private var tvNext4: StrokeTextView? = null
     private var isFloating = false
 
-    // 外侧控制条
+    // 外侧 5 个透明控件：⏮ / ▶⏸ / ⏭ / 📖📕 / 🔓🔒
     private var controlBarView: LinearLayout? = null
     private var controlBarParams: WindowManager.LayoutParams? = null
     private var cbPrev: TextView? = null
     private var cbPlay: TextView? = null
     private var cbNext: TextView? = null
-    private var cbLines: TextView? = null
-    private var cbTheme: TextView? = null
+    private var cbExpandCollapse: TextView? = null
     private var cbLock: TextView? = null
 
-    // 锁定后的小锁
     private var lockView: View? = null
     private var lockParams: WindowManager.LayoutParams? = null
 
-    // 收起后的小圆按钮
     private var collapsedView: View? = null
     private var collapsedParams: WindowManager.LayoutParams? = null
 
@@ -388,7 +383,7 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             ACTION_NEXT_CHAPTER -> nextChapter()
             ACTION_SEEK_SENTENCE -> seekSentence(intent.getIntExtra("index", 0))
             ACTION_TOGGLE_FLOAT -> {
-                if (isFloating || AppState.floatVisible) hideFloat() else showFloat()
+                if (isFloating || AppState.floatVisible || AppState.floatCollapsed) hideFloat() else showFloat()
                 notifyState()
             }
             ACTION_COLLAPSE_FLOAT -> collapseFloat()
@@ -479,19 +474,10 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
     private fun buildNotification(): Notification {
         val title = AppState.bookTitle
         val chapterTitle = AppState.currentChapter()?.title ?: ""
-        val cur = AppState.currentSentence()
         val contentTitle = if (chapterTitle.isNotBlank()) "$title · $chapterTitle" else title
-        val statusText = when {
-            AppState.isParsing -> "正在解析小说并建立章节索引…"
-            AppState.isPlaying -> cur.take(40).ifBlank { "正在朗读" }
-            AppState.isPaused -> "已暂停"
-            AppState.chapters.isNotEmpty() -> "准备就绪"
-            else -> "桌面字幕服务运行中"
-        }
 
         val rv = RemoteViews(packageName, R.layout.notification_controls)
         rv.setTextViewText(R.id.notifTitle, contentTitle)
-        rv.setTextViewText(R.id.notifText, statusText)
         rv.setTextViewText(R.id.notifPlay, if (AppState.isPlaying) "⏸" else "▶")
         rv.setTextViewText(R.id.notifLines, "${AppState.lineCount}行")
         rv.setTextViewText(
@@ -527,6 +513,8 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             .setCustomContentView(rv)
             .setCustomBigContentView(rv)
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOnlyAlertOnce(true)
             .setOngoing(true)
             .setContentIntent(activityPendingIntent())
@@ -754,10 +742,27 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         sendBroadcast(i)
     }
 
+    private fun applyStroke(view: StrokeTextView?, strokePx: Float, strokeColor: Int) {
+        if (view == null) return
+        if (AppState.strokeEnabled) {
+            view.strokeWidthPx = strokePx
+            view.strokeColor = strokeColor
+        } else {
+            view.strokeWidthPx = 0f
+        }
+    }
+
+    private fun strokeColorForTheme(): Int {
+        val theme = AppState.floatThemes.getOrElse(AppState.floatThemeIndex) {
+            AppState.floatThemes[0]
+        }
+        // 深色主题（浅色字）用黑描边；浅色主题（深色字）用白描边
+        return if (theme.lightText) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
+    }
+
     private fun updateFloatContent() {
         val lines = AppState.lineCount.coerceIn(1, 5)
         val showPrev = AppState.showPrevLine && lines >= 2
-
         val prev = if (showPrev) AppState.prevSentence() else ""
         val usePrevRow = showPrev && prev.isNotBlank()
 
@@ -767,64 +772,110 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         val s3 = AppState.sentenceAtOffset(3)
         val s4 = AppState.sentenceAtOffset(4)
 
+        val theme = AppState.floatThemes.getOrElse(AppState.floatThemeIndex) {
+            AppState.floatThemes[0]
+        }
+        val baseSize = AppState.floatFontSize.coerceIn(12, 28)
+        val strokeBasePx = dpF(AppState.strokeWidthDp.coerceIn(1, 6))
+        val strokeColor = strokeColorForTheme()
+
         mainHandler.post {
             if (usePrevRow) {
-                // 第 1 行 = 上一句，第 2 行 = 当前句，后面依次
+                // 第 1 行：上一句（更小、更淡、描边更细）
                 tvCurrent?.text = prev
+                tvCurrent?.textSize = (baseSize - 3).coerceAtLeast(10).toFloat()
+                tvCurrent?.setTextColor(theme.textNext)
+                applyStroke(tvCurrent, strokeBasePx * 0.6f, strokeColor)
+
+                // 第 2 行：当前句（最大、最亮、最粗描边）
                 if (lines >= 2) {
                     tvNext?.visibility = View.VISIBLE
                     tvNext?.text = if (cur.isBlank()) "等待朗读…" else cur
+                    tvNext?.textSize = baseSize.toFloat()
+                    tvNext?.setTextColor(theme.textCurrent)
+                    applyStroke(tvNext, strokeBasePx, strokeColor)
                 } else {
                     tvNext?.visibility = View.GONE
                 }
+
                 if (lines >= 3 && s1.isNotBlank()) {
                     tvNext2?.visibility = View.VISIBLE
                     tvNext2?.text = s1
+                    tvNext2?.textSize = (baseSize - 2).coerceAtLeast(10).toFloat()
+                    tvNext2?.setTextColor(theme.textNext)
+                    applyStroke(tvNext2, strokeBasePx * 0.6f, strokeColor)
                 } else {
                     tvNext2?.visibility = View.GONE
                 }
+
                 if (lines >= 4 && s2.isNotBlank()) {
                     tvNext3?.visibility = View.VISIBLE
                     tvNext3?.text = s2
+                    tvNext3?.textSize = (baseSize - 4).coerceAtLeast(9).toFloat()
+                    tvNext3?.setTextColor(theme.textNext2)
+                    applyStroke(tvNext3, strokeBasePx * 0.4f, strokeColor)
                 } else {
                     tvNext3?.visibility = View.GONE
                 }
+
                 if (lines >= 5 && s3.isNotBlank()) {
                     tvNext4?.visibility = View.VISIBLE
                     tvNext4?.text = s3
+                    tvNext4?.textSize = (baseSize - 5).coerceAtLeast(9).toFloat()
+                    tvNext4?.setTextColor(theme.textNext2)
+                    applyStroke(tvNext4, strokeBasePx * 0.4f, strokeColor)
                 } else {
                     tvNext4?.visibility = View.GONE
                 }
             } else {
+                // 第 1 行：当前句
                 tvCurrent?.text = if (cur.isBlank()) "等待朗读…" else cur
+                tvCurrent?.textSize = baseSize.toFloat()
+                tvCurrent?.setTextColor(theme.textCurrent)
+                applyStroke(tvCurrent, strokeBasePx, strokeColor)
+
                 if (lines >= 2 && s1.isNotBlank()) {
                     tvNext?.visibility = View.VISIBLE
                     tvNext?.text = s1
+                    tvNext?.textSize = (baseSize - 2).coerceAtLeast(10).toFloat()
+                    tvNext?.setTextColor(theme.textNext)
+                    applyStroke(tvNext, strokeBasePx * 0.6f, strokeColor)
                 } else {
                     tvNext?.visibility = View.GONE
                 }
+
                 if (lines >= 3 && s2.isNotBlank()) {
                     tvNext2?.visibility = View.VISIBLE
                     tvNext2?.text = s2
+                    tvNext2?.textSize = (baseSize - 4).coerceAtLeast(9).toFloat()
+                    tvNext2?.setTextColor(theme.textNext2)
+                    applyStroke(tvNext2, strokeBasePx * 0.4f, strokeColor)
                 } else {
                     tvNext2?.visibility = View.GONE
                 }
+
                 if (lines >= 4 && s3.isNotBlank()) {
                     tvNext3?.visibility = View.VISIBLE
                     tvNext3?.text = s3
+                    tvNext3?.textSize = (baseSize - 5).coerceAtLeast(9).toFloat()
+                    tvNext3?.setTextColor(theme.textNext2)
+                    applyStroke(tvNext3, strokeBasePx * 0.4f, strokeColor)
                 } else {
                     tvNext3?.visibility = View.GONE
                 }
+
                 if (lines >= 5 && s4.isNotBlank()) {
                     tvNext4?.visibility = View.VISIBLE
                     tvNext4?.text = s4
+                    tvNext4?.textSize = (baseSize - 6).coerceAtLeast(8).toFloat()
+                    tvNext4?.setTextColor(theme.textNext2)
+                    applyStroke(tvNext4, strokeBasePx * 0.4f, strokeColor)
                 } else {
                     tvNext4?.visibility = View.GONE
                 }
             }
 
-            cbLines?.text = "${lines}行"
-
+            updateExpandCollapseButton()
             if (isFloating) {
                 floatView?.post {
                     positionControlBar()
@@ -857,19 +908,13 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         val view = LayoutInflater.from(this).inflate(R.layout.floating_window, null)
         floatView = view
 
-        floatControls = view.findViewById(R.id.floatControls)
-        floatControls?.visibility = View.GONE
+        view.findViewById<View>(R.id.floatControls)?.visibility = View.GONE
 
-        tvCurrent = view.findViewById(R.id.tvCurrent)
-        tvNext = view.findViewById(R.id.tvNext)
-        tvNext2 = view.findViewById(R.id.tvNext2)
-        tvNext3 = view.findViewById(R.id.tvNext3)
-        tvNext4 = view.findViewById(R.id.tvNext4)
-
-        view.findViewById<TextView>(R.id.btnFloatPrev)?.setOnClickListener { prevSentence() }
-        view.findViewById<TextView>(R.id.btnFloatPlay)?.setOnClickListener { togglePlayPause() }
-        view.findViewById<TextView>(R.id.btnFloatNext)?.setOnClickListener { nextSentence() }
-        view.findViewById<TextView>(R.id.btnFloatLock)?.setOnClickListener { toggleLock() }
+        tvCurrent = (view.findViewById<View>(R.id.tvCurrent) as StrokeTextView)
+        tvNext = (view.findViewById<View>(R.id.tvNext) as StrokeTextView)
+        tvNext2 = (view.findViewById<View>(R.id.tvNext2) as StrokeTextView)
+        tvNext3 = (view.findViewById<View>(R.id.tvNext3) as StrokeTextView)
+        tvNext4 = (view.findViewById<View>(R.id.tvNext4) as StrokeTextView)
 
         val sz = screenSize()
         val widthPx = clampWidthPx(AppState.floatWidthDp, sz.x)
@@ -1008,40 +1053,6 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         }
         saveFloatPosition()
 
-        floatControls?.visibility = View.GONE
-
-        val baseSize = AppState.floatFontSize.coerceIn(12, 28)
-        tvCurrent?.apply {
-            textSize = baseSize.toFloat()
-            setTextColor(theme.textCurrent)
-            maxLines = 2
-            ellipsize = TextUtils.TruncateAt.END
-        }
-        tvNext?.apply {
-            textSize = (baseSize - 2).coerceAtLeast(10).toFloat()
-            setTextColor(theme.textNext)
-            maxLines = 2
-            ellipsize = TextUtils.TruncateAt.END
-        }
-        tvNext2?.apply {
-            textSize = (baseSize - 4).coerceAtLeast(9).toFloat()
-            setTextColor(theme.textNext2)
-            maxLines = 2
-            ellipsize = TextUtils.TruncateAt.END
-        }
-        tvNext3?.apply {
-            textSize = (baseSize - 5).coerceAtLeast(9).toFloat()
-            setTextColor(theme.textNext2)
-            maxLines = 2
-            ellipsize = TextUtils.TruncateAt.END
-        }
-        tvNext4?.apply {
-            textSize = (baseSize - 6).coerceAtLeast(8).toFloat()
-            setTextColor(theme.textNext2)
-            maxLines = 2
-            ellipsize = TextUtils.TruncateAt.END
-        }
-
         updateControlBarStyle()
         updateFloatContent()
 
@@ -1057,12 +1068,12 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun makeControlButton(text: String, widthDp: Int = 38): TextView {
+    private fun makeControlButton(text: String, widthDp: Int = 40): TextView {
         val w = dp(widthDp)
-        val h = dp(38)
+        val h = dp(40)
         return TextView(this).apply {
             this.text = text
-            textSize = 16f
+            textSize = 18f
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, 0)
             layoutParams = LinearLayout.LayoutParams(w, h).apply {
@@ -1089,35 +1100,34 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             setPadding(dp(2), dp(2), dp(2), dp(2))
         }
 
-        cbPrev = makeControlButton("⏮", 38).also {
+        cbPrev = makeControlButton("⏮", 40).also {
             it.setOnClickListener { prevSentence() }
         }
-        cbPlay = makeControlButton("▶", 38).also {
+        cbPlay = makeControlButton("▶", 40).also {
             it.setOnClickListener { togglePlayPause() }
         }
-        cbNext = makeControlButton("⏭", 38).also {
+        cbNext = makeControlButton("⏭", 40).also {
             it.setOnClickListener { nextSentence() }
         }
-        cbLines = makeControlButton("${AppState.lineCount}行", 42).also {
-            it.setOnClickListener { cycleLineCount() }
+        cbExpandCollapse = makeControlButton("📕", 44).also {
+            it.setOnClickListener {
+                if (AppState.floatCollapsed) expandFloat() else collapseFloat()
+            }
         }
-        cbTheme = makeControlButton("色", 36).also {
-            it.setOnClickListener { cycleFloatTheme() }
-        }
-        cbLock = makeControlButton("🔓", 38).also {
-            it.setOnClickListener { showToast("双击小锁收起，锁定后长按小锁收起") }
-        }
+        cbLock = makeControlButton("🔓", 40)
 
-        val gesture = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+        val lockGesture = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent): Boolean = true
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                showToast("双击小锁收起，锁定后长按小锁收起")
+                if (AppState.floatLocked) {
+                    showToast("双击小锁解锁，长按小锁收起")
+                } else {
+                    toggleLock()
+                }
                 return true
             }
             override fun onDoubleTap(e: MotionEvent): Boolean {
-                if (!AppState.floatLocked) {
-                    collapseFloat()
-                } else {
+                if (AppState.floatLocked) {
                     toggleLock()
                 }
                 return true
@@ -1130,15 +1140,14 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         })
 
         cbLock?.setOnTouchListener { _, event ->
-            gesture.onTouchEvent(event)
+            lockGesture.onTouchEvent(event)
             true
         }
 
         bar.addView(cbPrev)
         bar.addView(cbPlay)
         bar.addView(cbNext)
-        bar.addView(cbLines)
-        bar.addView(cbTheme)
+        bar.addView(cbExpandCollapse)
         bar.addView(cbLock)
 
         val lp = WindowManager.LayoutParams(
@@ -1171,8 +1180,7 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         cbPrev = null
         cbPlay = null
         cbNext = null
-        cbLines = null
-        cbTheme = null
+        cbExpandCollapse = null
         cbLock = null
     }
 
@@ -1183,19 +1191,13 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         cbPrev?.setTextColor(theme.textNext)
         cbPlay?.setTextColor(theme.textCurrent)
         cbNext?.setTextColor(theme.textNext)
-        cbLines?.setTextColor(theme.accent)
-        cbTheme?.setTextColor(theme.accent)
+        cbExpandCollapse?.setTextColor(theme.accent)
         cbLock?.setTextColor(theme.accent)
+        updateExpandCollapseButton()
+    }
 
-        cbLines?.text = "${AppState.lineCount}行"
-        val shortName = when (AppState.floatThemeIndex) {
-            0 -> "黑"
-            1 -> "蓝"
-            2 -> "纸"
-            3 -> "浅"
-            else -> "色"
-        }
-        cbTheme?.text = shortName
+    private fun updateExpandCollapseButton() {
+        cbExpandCollapse?.text = if (AppState.floatCollapsed) "📖" else "📕"
     }
 
     private fun cycleLineCount() {
@@ -1236,7 +1238,6 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         if (!isFloating || AppState.floatLocked || AppState.floatCollapsed) return
 
         val screen = screenSize()
-
         val panelW = if (fp.width > 0) fp.width else fv.width.coerceAtLeast(dp(120))
         val panelH = if (fv.height > 0) fv.height else dp(60)
         val panelX = fp.x
@@ -1247,7 +1248,7 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
         )
         val barW = bar.measuredWidth.coerceAtLeast(dp(220))
-        val barH = bar.measuredHeight.coerceAtLeast(dp(42))
+        val barH = bar.measuredHeight.coerceAtLeast(dp(44))
         val gap = dp(6)
 
         var cx = panelX + (panelW - barW) / 2
@@ -1276,7 +1277,7 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         }
         if (!Settings.canDrawOverlays(this)) return
 
-        val size = dp(40)
+        val size = dp(44)
         val theme = AppState.floatThemes.getOrElse(AppState.floatThemeIndex) {
             AppState.floatThemes[0]
         }
@@ -1287,7 +1288,7 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         }
         val lv = TextView(this).apply {
             text = "🔒"
-            textSize = 16f
+            textSize = 18f
             gravity = Gravity.CENTER
             setTextColor(theme.accent)
             background = lockBg
@@ -1352,7 +1353,7 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         if (!isFloating || !AppState.floatLocked || AppState.floatCollapsed) return
 
         val screen = screenSize()
-        val size = dp(40)
+        val size = dp(44)
         val gap = dp(6)
 
         val panelW = if (fp.width > 0) fp.width else fv.width.coerceAtLeast(dp(120))
@@ -1423,11 +1424,10 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         } else {
             hideLockHandle()
             showControlBar()
-            floatView?.post {
-                positionControlBar()
-            }
-            showToast("已解锁：可拖动面板，双击小锁可收起")
+            floatView?.post { positionControlBar() }
+            showToast("已解锁：可拖动面板，📕 可收起")
         }
+        updateExpandCollapseButton()
         notifyState()
     }
 
@@ -1474,22 +1474,17 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         lp.x = x
         lp.y = y
 
-        val gesture = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
-            override fun onDown(e: MotionEvent): Boolean = true
-            override fun onDoubleTap(e: MotionEvent): Boolean {
-                expandFloat()
-                return true
-            }
-        })
-
         var downRawX = 0f
         var downRawY = 0f
         var startX = 0
         var startY = 0
         var moved = false
 
+        cv.setOnClickListener {
+            if (!moved) expandFloat()
+        }
+
         cv.setOnTouchListener { _, event ->
-            gesture.onTouchEvent(event)
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downRawX = event.rawX
@@ -1527,7 +1522,7 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
                     }
                 }
             }
-            true
+            false
         }
 
         collapsedView = cv
@@ -1581,12 +1576,11 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         tvNext2 = null
         tvNext3 = null
         tvNext4 = null
-        floatControls = null
         floatParams = null
         isFloating = false
         showCollapsedButton()
         notifyState()
-        showToast("悬浮窗已收起，双击图标展开")
+        showToast("悬浮窗已收起，单击 📖 展开")
     }
 
     private fun expandFloat() {
@@ -1602,6 +1596,8 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             showControlBar()
             floatView?.post { positionControlBar() }
         }
+        updateExpandCollapseButton()
+        showToast("悬浮窗已展开")
     }
 
     private fun hideAllFloatingWindows() {
@@ -1621,7 +1617,6 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         tvNext2 = null
         tvNext3 = null
         tvNext4 = null
-        floatControls = null
         floatParams = null
         isFloating = false
     }
@@ -1705,6 +1700,9 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
 
     private fun dp(v: Int): Int =
         (v * resources.displayMetrics.density + 0.5f).toInt()
+
+    private fun dpF(v: Int): Float =
+        v * resources.displayMetrics.density
 
     private fun showToast(msg: String) {
         mainHandler.post {
