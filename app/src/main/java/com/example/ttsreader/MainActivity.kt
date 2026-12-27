@@ -40,6 +40,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var booksContainer: LinearLayout
     private lateinit var btnFloatToggle: Button
     private lateinit var btnLockToggle: Button
+    private lateinit var btnPrevLineToggle: Button
     private lateinit var seekSpeed: SeekBar
     private lateinit var tvSpeedVal: TextView
     private lateinit var seekPitch: SeekBar
@@ -128,6 +129,7 @@ class MainActivity : AppCompatActivity() {
         booksContainer = findViewById(R.id.booksContainer)
         btnFloatToggle = findViewById(R.id.btnFloatToggle)
         btnLockToggle = findViewById(R.id.btnLockToggle)
+        btnPrevLineToggle = findViewById(R.id.btnPrevLineToggle)
         seekSpeed = findViewById(R.id.seekSpeed)
         tvSpeedVal = findViewById(R.id.tvSpeedVal)
         seekPitch = findViewById(R.id.seekPitch)
@@ -220,6 +222,17 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        btnPrevLineToggle.setOnClickListener {
+            AppState.showPrevLine = !AppState.showPrevLine
+            pushFloatSettings()
+            refreshUi()
+            Toast.makeText(
+                this,
+                if (AppState.showPrevLine) "已开启：第一行显示上一句" else "已关闭：第一行显示当前句",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+
         btnLines1.setOnClickListener { setLineCount(1) }
         btnLines2.setOnClickListener { setLineCount(2) }
         btnLines3.setOnClickListener { setLineCount(3) }
@@ -293,7 +306,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupFloatSettingViews() {
         seekFontSize.max = 16
-        // 宽度 160dp ~ 1600dp，适合手机与大屏平板
         seekFloatWidth.max = 1440
         seekFloatAlpha.max = 80
         seekCornerRadius.max = 32
@@ -377,6 +389,8 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnResetFloatPos).setOnClickListener {
             AppState.floatX = -1
             AppState.floatY = -1
+            AppState.collapsedX = -1
+            AppState.collapsedY = -1
             Prefs.saveSettings(this)
             if (AppState.serviceRunning) {
                 val i = Intent(this, TtsService::class.java)
@@ -618,6 +632,11 @@ class MainActivity : AppCompatActivity() {
 
         btnFloatToggle.text = if (AppState.floatVisible) "隐藏悬浮窗" else "显示悬浮窗"
         btnLockToggle.text = if (AppState.floatLocked) "解锁悬浮窗（当前穿透）" else "锁定悬浮窗（穿透）"
+        btnPrevLineToggle.text = if (AppState.showPrevLine) {
+            "显示上一句：开启（点击切换）"
+        } else {
+            "显示上一句：关闭（点击切换）"
+        }
 
         updatingUi = true
         seekSpeed.progress = ((AppState.speed - 0.5f) * 100).toInt().coerceIn(0, 450)
