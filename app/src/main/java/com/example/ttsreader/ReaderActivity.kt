@@ -28,14 +28,20 @@ class ReaderActivity : AppCompatActivity() {
     private var currentPage: Int = 0
     private var loading = true
 
+    // 上次朗读位置（独立于翻页位置）
+    private var savedChapter: Int = 0
+    private var savedSentence: Int = 0
+
     private lateinit var btnReaderBack: Button
     private lateinit var tvReaderTitle: TextView
     private lateinit var tvReaderPageInfo: TextView
     private lateinit var tvReaderChapter: TextView
+    private lateinit var tvReaderLastPosition: TextView
     private lateinit var scrollPage: ScrollView
     private lateinit var tvPageText: TextView
     private lateinit var btnPrevPage: Button
     private lateinit var btnNextPage: Button
+    private lateinit var btnContinueRead: Button
     private lateinit var btnReadFromPage: Button
     private lateinit var btnReaderPlayPause: Button
     private lateinit var btnReaderStop: Button
@@ -51,6 +57,11 @@ class ReaderActivity : AppCompatActivity() {
 
     private val stateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
+            if (AppState.bookUri == uriStr && AppState.chapters.isNotEmpty()) {
+                savedChapter = AppState.chapterIndex
+                savedSentence = AppState.sentenceIndex
+                updateLastPositionText()
+            }
             updatePlayButton()
         }
     }
@@ -79,10 +90,12 @@ class ReaderActivity : AppCompatActivity() {
         tvReaderTitle = findViewById(R.id.tvReaderTitle)
         tvReaderPageInfo = findViewById(R.id.tvReaderPageInfo)
         tvReaderChapter = findViewById(R.id.tvReaderChapter)
+        tvReaderLastPosition = findViewById(R.id.tvReaderLastPosition)
         scrollPage = findViewById(R.id.scrollPage)
         tvPageText = findViewById(R.id.tvPageText)
         btnPrevPage = findViewById(R.id.btnPrevPage)
         btnNextPage = findViewById(R.id.btnNextPage)
+        btnContinueRead = findViewById(R.id.btnContinueRead)
         btnReadFromPage = findViewById(R.id.btnReadFromPage)
         btnReaderPlayPause = findViewById(R.id.btnReaderPlayPause)
         btnReaderStop = findViewById(R.id.btnReaderStop)
@@ -95,6 +108,7 @@ class ReaderActivity : AppCompatActivity() {
         btnReaderBack.setOnClickListener { finish() }
         btnPrevPage.setOnClickListener { prevPage() }
         btnNextPage.setOnClickListener { nextPage() }
+        btnContinueRead.setOnClickListener { continueRead() }
         btnReadFromPage.setOnClickListener { readFromCurrentPage() }
         btnReaderPlayPause.setOnClickListener { togglePlayPause() }
         btnReaderStop.setOnClickListener {
@@ -118,7 +132,6 @@ class ReaderActivity : AppCompatActivity() {
         }
     }
 
-    // 不用 GestureDetector，直接监听左右滑动
     private fun setupTouchSwipe() {
         scrollPage.setOnTouchListener { _, event ->
             when (event.actionMasked) {
@@ -138,11 +151,35 @@ class ReaderActivity : AppCompatActivity() {
         }
     }
 
+    private fun loadSavedProgress() {
+        val item = BookStore.load(this).firstOrNull { it.uri == uriStr }
+        val prefsProg = Prefs.getProgress(this, uriStr)
+        if (item != null) {
+            savedChapter = item.chapter
+            savedSentence = item.sentence
+        } else {
+            savedChapter = prefsProg.first
+            savedSentence = prefsProg.second
+        }
+        if (AppState.bookUri == uriStr && AppState.chapters.isNotEmpty()) {
+            savedChapter = AppState.chapterIndex
+            savedSentence = AppState.sentenceIndex
+        }
+        updateLastPositionText()
+    }
+
+    private fun updateLastPositionText() {
+        val ch = AppState.chapters.getOrNull(savedChapter)
+        val chapterName = ch?.title ?: "第 ${savedChapter + 1} 章"
+        tvReaderLastPosition.text = "上次朗读位置：$chapterName · 第 ${savedSentence + 1} 句"
+    }
+
     private fun loadBook() {
         loading = true
         tvPageText.text = "正在加载小说…"
         tvReaderTitle.text = bookTitle
         tvReaderPageInfo.text = "加载中"
+        tvReaderLastPosition.text = "正在读取上次阅读位置…"
 
         val cached = if (AppState.bookUri == uriStr && AppState.chapters.isNotEmpty()) {
             AppState.chapters
@@ -154,6 +191,7 @@ class ReaderActivity : AppCompatActivity() {
             chapters = cached
             pages = BookParser.paginate(cached)
             loading = false
+            loadSavedProgress()
             initPageAndRender()
             return
         }
@@ -170,6 +208,7 @@ class ReaderActivity : AppCompatActivity() {
                     chapters = parsed
                     pages = paged
                     loading = false
+                    loadSavedProgress()
                     initPageAndRender()
                 }
             } catch (e: Exception) {
@@ -194,18 +233,24 @@ class ReaderActivity : AppCompatActivity() {
 
         val bookItem = BookStore.load(this).firstOrNull { it.uri == uriStr }
         var target = 0
-        if (bookItem != null) {
-            val bySentence = pages.indexOfFirst {
-                it.chapterIndex == bookItem.chapter &&
-                    bookItem.sentence >= it.startSentence &&
-                    bookItem.sentence < it.endSentence
-            }
-            target = when {
-                bySentence >= 0 -> bySentence
-                bookItem.page in pages.indices -> bookItem.page
-                else -> 0
-            }
+
+        // 优先定位到上次朗读的那一句所在页
+        val bySentence = pages.indexOfFirst {
+            it.chapterIndex == savedChapter &&
+                savedSentence >= it.startSentence &&
+                savedSentence < it.endSentence
         }
+
+        if (bySentence >= 0) {
+            target = bySentence
+        } else if (bookItem != null && bookItem.page in pages.indices) {
+            target = bookItem.page
+        } else {
+            // 按章节兜底
+            val byChapter = pages.indexOfFirst { it.chapterIndex == savedChapter }
+            if (byChapter >= 0) target = byChapter
+        }
+
         currentPage = target.coerceIn(0, pages.size - 1)
         renderPage()
     }
@@ -220,8 +265,10 @@ class ReaderActivity : AppCompatActivity() {
         scrollPage.scrollTo(0, 0)
         updatePageButtons()
         updatePlayButton()
+        updateLastPositionText()
 
-        BookStore.updateProgress(this, uriStr, p.chapterIndex, p.startSentence, currentPage)
+        // 翻页只记录页码，不覆盖上次朗读的章节/句子进度
+        BookStore.updateProgress(this, uriStr, -1, -1, currentPage)
     }
 
     private fun updatePageButtons() {
@@ -276,24 +323,56 @@ class ReaderActivity : AppCompatActivity() {
         }
     }
 
+    private fun continueRead() {
+        if (loading || pages.isEmpty()) {
+            Toast.makeText(this, "小说还在加载，请稍候", Toast.LENGTH_SHORT).show()
+            return
+        }
+        startReadAt(savedChapter, savedSentence, "从上次朗读位置继续")
+    }
+
     private fun readFromCurrentPage() {
         if (loading || pages.isEmpty()) {
             Toast.makeText(this, "小说还在加载，请稍候", Toast.LENGTH_SHORT).show()
             return
         }
+        val p = pages[currentPage]
+        startReadAt(p.chapterIndex, p.startSentence, "从当前页开始朗读")
+    }
+
+    private fun startReadAt(chapter: Int, sentence: Int, toastMsg: String) {
+        val safeChapter = chapter.coerceIn(0, (chapters.size - 1).coerceAtLeast(0))
+        val sentCount = chapters.getOrNull(safeChapter)?.sentences?.size ?: 1
+        val safeSentence = sentence.coerceIn(0, (sentCount - 1).coerceAtLeast(0))
+
+        savedChapter = safeChapter
+        savedSentence = safeSentence
+        updateLastPositionText()
+
         if (!Settings.canDrawOverlays(this)) {
             Toast.makeText(this, "建议允许悬浮窗权限以显示桌面字幕", Toast.LENGTH_SHORT).show()
         }
-        val p = pages[currentPage]
+
+        // 如果当前页不在朗读位置，朗读时自动跳到对应页
+        val targetPage = pages.indexOfFirst {
+            it.chapterIndex == safeChapter &&
+                safeSentence >= it.startSentence &&
+                safeSentence < it.endSentence
+        }
+        if (targetPage >= 0 && targetPage != currentPage) {
+            currentPage = targetPage
+            renderPage()
+        }
+
         val i = Intent(this, TtsService::class.java).apply {
             action = TtsService.ACTION_LOAD_URI
             putExtra("uri", uriStr)
             putExtra("autoPlay", true)
-            putExtra("chapter", p.chapterIndex)
-            putExtra("sentence", p.startSentence)
+            putExtra("chapter", safeChapter)
+            putExtra("sentence", safeSentence)
         }
         ContextCompat.startForegroundService(this, i)
-        Toast.makeText(this, "从当前页开始朗读", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, toastMsg, Toast.LENGTH_SHORT).show()
     }
 
     private fun togglePlayPause() {
@@ -308,10 +387,10 @@ class ReaderActivity : AppCompatActivity() {
                     val i = Intent(this, TtsService::class.java).setAction(TtsService.ACTION_RESUME)
                     startService(i)
                 }
-                else -> readFromCurrentPage()
+                else -> continueRead()
             }
         } else {
-            readFromCurrentPage()
+            continueRead()
         }
     }
 
