@@ -22,7 +22,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="听书助手 2.1"
+                android:text="听书助手 2.2"
                 android:textSize="24sp"
                 android:textStyle="bold" />
 
@@ -360,7 +360,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:text="显示行数"
+                    android:text="显示行数（1～5 行）"
                     android:textSize="12sp" />
 
                 <LinearLayout
@@ -376,7 +376,7 @@
                         android:layout_weight="1"
                         android:minWidth="0dp"
                         android:padding="0dp"
-                        android:text="1 行"
+                        android:text="1"
                         android:textAllCaps="false"
                         android:textSize="12sp" />
 
@@ -388,7 +388,7 @@
                         android:layout_weight="1"
                         android:minWidth="0dp"
                         android:padding="0dp"
-                        android:text="2 行"
+                        android:text="2"
                         android:textAllCaps="false"
                         android:textSize="12sp" />
 
@@ -400,7 +400,31 @@
                         android:layout_weight="1"
                         android:minWidth="0dp"
                         android:padding="0dp"
-                        android:text="3 行"
+                        android:text="3"
+                        android:textAllCaps="false"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/btnLines4"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginLeft="4dp"
+                        android:layout_weight="1"
+                        android:minWidth="0dp"
+                        android:padding="0dp"
+                        android:text="4"
+                        android:textAllCaps="false"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/btnLines5"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginLeft="4dp"
+                        android:layout_weight="1"
+                        android:minWidth="0dp"
+                        android:padding="0dp"
+                        android:text="5"
                         android:textAllCaps="false"
                         android:textSize="12sp" />
                 </LinearLayout>
@@ -458,6 +482,44 @@
                         android:gravity="end"
                         android:text="280dp"
                         android:textSize="12sp" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/tvScreenInfo"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="当前屏幕：未检测"
+                    android:textSize="12sp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:orientation="horizontal">
+
+                    <Button
+                        android:id="@+id/btnAutoWidth"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_weight="1.5"
+                        android:minWidth="0dp"
+                        android:padding="0dp"
+                        android:text="一键适配当前宽度（90%）"
+                        android:textAllCaps="false"
+                        android:textSize="11sp" />
+
+                    <Button
+                        android:id="@+id/btnAutoWidthFull"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginLeft="4dp"
+                        android:layout_weight="1"
+                        android:minWidth="0dp"
+                        android:padding="0dp"
+                        android:text="铺满全屏（100%）"
+                        android:textAllCaps="false"
+                        android:textSize="11sp" />
                 </LinearLayout>
 
                 <LinearLayout
