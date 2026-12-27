@@ -37,7 +37,8 @@ data class FloatTheme(
     val textCurrent: Int,
     val textNext: Int,
     val textNext2: Int,
-    val accent: Int
+    val accent: Int,
+    val lightText: Boolean
 )
 
 object AppState {
@@ -76,6 +77,9 @@ object AppState {
     var collapsedX: Int = -1
     var collapsedY: Int = -1
 
+    var strokeEnabled: Boolean = false
+    var strokeWidthDp: Int = 2
+
     var darkMode: Boolean? = null
     var timerEndAt: Long = 0L
 
@@ -86,7 +90,8 @@ object AppState {
             0xFFFFFFFF.toInt(),
             0xFFCCCCCC.toInt(),
             0xFF999999.toInt(),
-            0xFF4F6BED.toInt()
+            0xFF4F6BED.toInt(),
+            true
         ),
         FloatTheme(
             "深邃蓝",
@@ -94,7 +99,8 @@ object AppState {
             0xFFFFFFFF.toInt(),
             0xFFB8D0FF.toInt(),
             0xFF7E9FD6.toInt(),
-            0xFF7FB3FF.toInt()
+            0xFF7FB3FF.toInt(),
+            true
         ),
         FloatTheme(
             "暖纸",
@@ -102,7 +108,8 @@ object AppState {
             0xFFF5E6D3.toInt(),
             0xFFD4BFA5.toInt(),
             0xFFA8957E.toInt(),
-            0xFFE8B87A.toInt()
+            0xFFE8B87A.toInt(),
+            true
         ),
         FloatTheme(
             "浅色磨砂",
@@ -110,13 +117,13 @@ object AppState {
             0xFF1A1A1A.toInt(),
             0xFF444444.toInt(),
             0xFF777777.toInt(),
-            0xFF3B55D9.toInt()
+            0xFF3B55D9.toInt(),
+            false
         )
     )
 
     fun currentChapter(): Chapter? = chapters.getOrNull(chapterIndex)
 
-    // 从当前句向后数 offset 句（负数为向前），可跨章节
     fun sentenceAtOffset(offset: Int): String {
         if (chapters.isEmpty()) return ""
         var remain = sentenceIndex + offset
@@ -388,6 +395,8 @@ object Prefs {
         AppState.collapsedY = p.getInt("collapsedY", -1)
         AppState.floatLocked = p.getBoolean("floatLocked", false)
         AppState.floatCollapsed = p.getBoolean("floatCollapsed", false)
+        AppState.strokeEnabled = p.getBoolean("strokeEnabled", false)
+        AppState.strokeWidthDp = p.getInt("strokeWidthDp", 2).coerceIn(1, 6)
         val dm = p.getInt("darkMode", -1)
         AppState.darkMode = if (dm == -1) null else dm == 1
         AppState.bookUri = p.getString("last_uri", null)
@@ -414,6 +423,8 @@ object Prefs {
             .putInt("collapsedY", AppState.collapsedY)
             .putBoolean("floatLocked", AppState.floatLocked)
             .putBoolean("floatCollapsed", AppState.floatCollapsed)
+            .putBoolean("strokeEnabled", AppState.strokeEnabled)
+            .putInt("strokeWidthDp", AppState.strokeWidthDp)
             .apply()
     }
 
