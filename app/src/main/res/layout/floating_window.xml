@@ -14,50 +14,9 @@
         android:layout_marginBottom="4dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:visibility="gone">
+        android:visibility="gone" />
 
-        <TextView
-            android:id="@+id/btnFloatPrev"
-            android:layout_width="30dp"
-            android:layout_height="30dp"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center"
-            android:text="⏮"
-            android:textSize="14sp" />
-
-        <TextView
-            android:id="@+id/btnFloatPlay"
-            android:layout_width="30dp"
-            android:layout_height="30dp"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center"
-            android:text="▶"
-            android:textSize="14sp" />
-
-        <TextView
-            android:id="@+id/btnFloatNext"
-            android:layout_width="30dp"
-            android:layout_height="30dp"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center"
-            android:text="⏭"
-            android:textSize="14sp" />
-
-        <TextView
-            android:id="@+id/btnFloatLock"
-            android:layout_width="32dp"
-            android:layout_height="32dp"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center"
-            android:text="🔓"
-            android:textSize="15sp" />
-    </LinearLayout>
-
-    <TextView
+    <com.example.ttsreader.StrokeTextView
         android:id="@+id/tvCurrent"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -67,7 +26,7 @@
         android:textColor="#FFFFFF"
         android:textSize="16sp" />
 
-    <TextView
+    <com.example.ttsreader.StrokeTextView
         android:id="@+id/tvNext"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -78,7 +37,7 @@
         android:textColor="#CCCCCC"
         android:textSize="14sp" />
 
-    <TextView
+    <com.example.ttsreader.StrokeTextView
         android:id="@+id/tvNext2"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -89,7 +48,7 @@
         android:textColor="#999999"
         android:textSize="12sp" />
 
-    <TextView
+    <com.example.ttsreader.StrokeTextView
         android:id="@+id/tvNext3"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -101,7 +60,7 @@
         android:textSize="11sp"
         android:visibility="gone" />
 
-    <TextView
+    <com.example.ttsreader.StrokeTextView
         android:id="@+id/tvNext4"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
