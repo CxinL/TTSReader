@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.ttsreader"
         minSdk = 26
         targetSdk = 34
-        versionCode = 6
-        versionName = "2.5"
+        versionCode = 100
+        versionName = "1.0"
     }
 
     buildTypes {
