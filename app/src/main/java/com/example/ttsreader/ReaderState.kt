@@ -62,8 +62,10 @@ object AppState {
     var pitch: Float = 1.0f
 
     var floatVisible: Boolean = false
+    var floatCollapsed: Boolean = false
     var floatLocked: Boolean = false
     var lineCount: Int = 2
+    var showPrevLine: Boolean = false
     var floatFontSize: Int = 16
     var floatAlphaPercent: Int = 85
     var floatWidthDp: Int = 280
@@ -71,6 +73,8 @@ object AppState {
     var floatThemeIndex: Int = 0
     var floatX: Int = -1
     var floatY: Int = -1
+    var collapsedX: Int = -1
+    var collapsedY: Int = -1
 
     var darkMode: Boolean? = null
     var timerEndAt: Long = 0L
@@ -112,20 +116,33 @@ object AppState {
 
     fun currentChapter(): Chapter? = chapters.getOrNull(chapterIndex)
 
-    // 从当前句向后数 offset 句（0 = 当前，1 = 下一句，2 = 下下句，3/4 依次），可跨章节
+    // 从当前句向后数 offset 句（负数为向前），可跨章节
     fun sentenceAtOffset(offset: Int): String {
         if (chapters.isEmpty()) return ""
         var remain = sentenceIndex + offset
         var chIdx = chapterIndex
-        while (chIdx < chapters.size) {
-            val ch = chapters[chIdx]
-            if (remain < ch.sentences.size) {
-                return ch.sentences[remain]
+        if (remain >= 0) {
+            while (chIdx < chapters.size) {
+                val ch = chapters[chIdx]
+                if (remain < ch.sentences.size) {
+                    return ch.sentences[remain]
+                }
+                remain -= ch.sentences.size
+                chIdx++
             }
-            remain -= ch.sentences.size
-            chIdx++
+            return ""
+        } else {
+            while (chIdx >= 0) {
+                val ch = chapters[chIdx]
+                val idx = remain + ch.sentences.size
+                if (idx >= 0) {
+                    return ch.sentences[idx]
+                }
+                remain += ch.sentences.size
+                chIdx--
+            }
+            return ""
         }
-        return ""
     }
 
     fun currentSentence(): String = sentenceAtOffset(0)
@@ -133,6 +150,7 @@ object AppState {
     fun nextNextSentence(): String = sentenceAtOffset(2)
     fun next3Sentence(): String = sentenceAtOffset(3)
     fun next4Sentence(): String = sentenceAtOffset(4)
+    fun prevSentence(): String = sentenceAtOffset(-1)
 }
 
 object BookParser {
@@ -324,7 +342,6 @@ object BookStore {
         return item
     }
 
-    // chapter/sentence 传 -1 表示不更新（例如只翻页时不改朗读进度）
     fun updateProgress(
         c: Context,
         uri: String,
@@ -359,6 +376,7 @@ object Prefs {
         AppState.speed = p.getFloat("speed", 1.0f)
         AppState.pitch = p.getFloat("pitch", 1.0f)
         AppState.lineCount = p.getInt("lineCount", 2).coerceIn(1, 5)
+        AppState.showPrevLine = p.getBoolean("showPrevLine", false)
         AppState.floatFontSize = p.getInt("floatFontSize", 16)
         AppState.floatAlphaPercent = p.getInt("floatAlphaPercent", 85)
         AppState.floatWidthDp = p.getInt("floatWidthDp", 280)
@@ -366,7 +384,10 @@ object Prefs {
         AppState.floatThemeIndex = p.getInt("floatThemeIndex", 0)
         AppState.floatX = p.getInt("floatX", -1)
         AppState.floatY = p.getInt("floatY", -1)
+        AppState.collapsedX = p.getInt("collapsedX", -1)
+        AppState.collapsedY = p.getInt("collapsedY", -1)
         AppState.floatLocked = p.getBoolean("floatLocked", false)
+        AppState.floatCollapsed = p.getBoolean("floatCollapsed", false)
         val dm = p.getInt("darkMode", -1)
         AppState.darkMode = if (dm == -1) null else dm == 1
         AppState.bookUri = p.getString("last_uri", null)
@@ -381,6 +402,7 @@ object Prefs {
             .putFloat("speed", AppState.speed)
             .putFloat("pitch", AppState.pitch)
             .putInt("lineCount", AppState.lineCount)
+            .putBoolean("showPrevLine", AppState.showPrevLine)
             .putInt("floatFontSize", AppState.floatFontSize)
             .putInt("floatAlphaPercent", AppState.floatAlphaPercent)
             .putInt("floatWidthDp", AppState.floatWidthDp)
@@ -388,7 +410,10 @@ object Prefs {
             .putInt("floatThemeIndex", AppState.floatThemeIndex)
             .putInt("floatX", AppState.floatX)
             .putInt("floatY", AppState.floatY)
+            .putInt("collapsedX", AppState.collapsedX)
+            .putInt("collapsedY", AppState.collapsedY)
             .putBoolean("floatLocked", AppState.floatLocked)
+            .putBoolean("floatCollapsed", AppState.floatCollapsed)
             .apply()
     }
 
