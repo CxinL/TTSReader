@@ -1,5 +1,6 @@
 package com.example.ttsreader
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -36,6 +37,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
+import android.widget.RemoteViews
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
@@ -52,6 +54,7 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
 
     private lateinit var windowManager: WindowManager
 
+    // 展开后的主面板
     private var floatView: View? = null
     private var floatParams: WindowManager.LayoutParams? = null
     private var floatControls: View? = null
@@ -62,7 +65,7 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
     private var tvNext4: TextView? = null
     private var isFloating = false
 
-    // 面板外侧透明控制条（上一句 / 播放 / 下一句 / 行数 / 主题 / 锁）
+    // 外侧控制条
     private var controlBarView: LinearLayout? = null
     private var controlBarParams: WindowManager.LayoutParams? = null
     private var cbPrev: TextView? = null
@@ -72,9 +75,13 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
     private var cbTheme: TextView? = null
     private var cbLock: TextView? = null
 
-    // 锁定后独立小锁
+    // 锁定后的小锁
     private var lockView: View? = null
     private var lockParams: WindowManager.LayoutParams? = null
+
+    // 收起后的小圆按钮
+    private var collapsedView: View? = null
+    private var collapsedParams: WindowManager.LayoutParams? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ioExecutor = Executors.newSingleThreadExecutor()
@@ -381,11 +388,15 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             ACTION_NEXT_CHAPTER -> nextChapter()
             ACTION_SEEK_SENTENCE -> seekSentence(intent.getIntExtra("index", 0))
             ACTION_TOGGLE_FLOAT -> {
-                if (isFloating) hideFloat() else showFloat()
+                if (isFloating || AppState.floatVisible) hideFloat() else showFloat()
                 notifyState()
             }
+            ACTION_COLLAPSE_FLOAT -> collapseFloat()
+            ACTION_EXPAND_FLOAT -> expandFloat()
             ACTION_TOGGLE_LOCK -> toggleLock()
             ACTION_UNLOCK_FLOAT -> if (AppState.floatLocked) toggleLock()
+            ACTION_CYCLE_LINES -> cycleLineCount()
+            ACTION_CYCLE_THEME -> cycleFloatTheme()
             ACTION_UPDATE_FLOAT_SETTINGS -> applyFloatStyle()
             ACTION_UPDATE_TTS_PARAMS -> {
                 tts?.setSpeechRate(AppState.speed.coerceIn(0.5f, 5.0f))
@@ -409,8 +420,11 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         AppState.isPlaying = false
         AppState.isPaused = false
         saveProgress()
-        hideFloat()
+        hideAllFloatingWindows()
         AppState.floatVisible = false
+        AppState.floatCollapsed = false
+        AppState.floatLocked = false
+        Prefs.saveSettings(this)
         abandonFocus()
         resumedOnFocusGain = false
         mainHandler.removeCallbacks(timerRunnable)
@@ -462,10 +476,11 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun buildNotification(): android.app.Notification {
+    private fun buildNotification(): Notification {
         val title = AppState.bookTitle
         val chapterTitle = AppState.currentChapter()?.title ?: ""
         val cur = AppState.currentSentence()
+        val contentTitle = if (chapterTitle.isNotBlank()) "$title · $chapterTitle" else title
         val statusText = when {
             AppState.isParsing -> "正在解析小说并建立章节索引…"
             AppState.isPlaying -> cur.take(40).ifBlank { "正在朗读" }
@@ -473,44 +488,49 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             AppState.chapters.isNotEmpty() -> "准备就绪"
             else -> "桌面字幕服务运行中"
         }
-        val contentTitle = if (chapterTitle.isNotBlank()) "$title · $chapterTitle" else title
 
-        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle(contentTitle)
-            .setContentText(statusText)
+        val rv = RemoteViews(packageName, R.layout.notification_controls)
+        rv.setTextViewText(R.id.notifTitle, contentTitle)
+        rv.setTextViewText(R.id.notifText, statusText)
+        rv.setTextViewText(R.id.notifPlay, if (AppState.isPlaying) "⏸" else "▶")
+        rv.setTextViewText(R.id.notifLines, "${AppState.lineCount}行")
+        rv.setTextViewText(
+            R.id.notifTheme,
+            AppState.floatThemes.getOrElse(AppState.floatThemeIndex) { AppState.floatThemes[0] }.name.take(1)
+        )
+        rv.setTextViewText(
+            R.id.notifToggleFloat,
+            if (AppState.floatCollapsed) "展开悬浮窗" else "收起悬浮窗"
+        )
+        rv.setTextViewText(
+            R.id.notifLock,
+            if (AppState.floatLocked) "解锁" else "锁定"
+        )
+
+        rv.setOnClickPendingIntent(R.id.notifPrev, servicePendingIntent(ACTION_PREV_SENTENCE, 1))
+        rv.setOnClickPendingIntent(R.id.notifPlay, servicePendingIntent(ACTION_PLAY_PAUSE, 2))
+        rv.setOnClickPendingIntent(R.id.notifNext, servicePendingIntent(ACTION_NEXT_SENTENCE, 3))
+        rv.setOnClickPendingIntent(R.id.notifLines, servicePendingIntent(ACTION_CYCLE_LINES, 4))
+        rv.setOnClickPendingIntent(R.id.notifTheme, servicePendingIntent(ACTION_CYCLE_THEME, 5))
+        rv.setOnClickPendingIntent(
+            R.id.notifToggleFloat,
+            servicePendingIntent(
+                if (AppState.floatCollapsed) ACTION_EXPAND_FLOAT else ACTION_COLLAPSE_FLOAT,
+                6
+            )
+        )
+        rv.setOnClickPendingIntent(R.id.notifLock, servicePendingIntent(ACTION_TOGGLE_LOCK, 7))
+        rv.setOnClickPendingIntent(R.id.notifStop, servicePendingIntent(ACTION_STOP, 8))
+
+        return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_tts_notify)
+            .setCustomContentView(rv)
+            .setCustomBigContentView(rv)
+            .setStyle(NotificationCompat.DecoratedCustomViewStyle())
             .setOnlyAlertOnce(true)
             .setOngoing(true)
             .setContentIntent(activityPendingIntent())
-
-        builder.addAction(
-            android.R.drawable.ic_media_previous,
-            "上一句",
-            servicePendingIntent(ACTION_PREV_SENTENCE, 1)
-        )
-        builder.addAction(
-            if (AppState.isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
-            if (AppState.isPlaying) "暂停" else "播放",
-            servicePendingIntent(ACTION_PLAY_PAUSE, 2)
-        )
-        builder.addAction(
-            android.R.drawable.ic_media_next,
-            "下一句",
-            servicePendingIntent(ACTION_NEXT_SENTENCE, 3)
-        )
-        builder.addAction(
-            android.R.drawable.ic_menu_close_clear_cancel,
-            "停止",
-            servicePendingIntent(ACTION_STOP, 4)
-        )
-        if (AppState.floatLocked) {
-            builder.addAction(
-                android.R.drawable.ic_lock_lock,
-                "解锁悬浮窗",
-                servicePendingIntent(ACTION_UNLOCK_FLOAT, 5)
-            )
-        }
-        return builder.build()
+            .build()
     }
 
     private fun servicePendingIntent(action: String, reqCode: Int): PendingIntent {
@@ -590,7 +610,7 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
                     saveProgress(uriStr, title)
 
                     if (autoPlay) {
-                        if (Settings.canDrawOverlays(this) && !isFloating) {
+                        if (Settings.canDrawOverlays(this) && !isFloating && !AppState.floatCollapsed) {
                             showFloat()
                         }
                         speakCurrent()
@@ -736,41 +756,71 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
 
     private fun updateFloatContent() {
         val lines = AppState.lineCount.coerceIn(1, 5)
-        val s0 = AppState.sentenceAtOffset(0)
+        val showPrev = AppState.showPrevLine && lines >= 2
+
+        val prev = if (showPrev) AppState.prevSentence() else ""
+        val usePrevRow = showPrev && prev.isNotBlank()
+
+        val cur = AppState.sentenceAtOffset(0)
         val s1 = AppState.sentenceAtOffset(1)
         val s2 = AppState.sentenceAtOffset(2)
         val s3 = AppState.sentenceAtOffset(3)
         val s4 = AppState.sentenceAtOffset(4)
 
         mainHandler.post {
-            tvCurrent?.text = if (s0.isBlank()) "等待朗读…" else s0
-
-            if (lines >= 2 && s1.isNotBlank()) {
-                tvNext?.visibility = View.VISIBLE
-                tvNext?.text = s1
+            if (usePrevRow) {
+                // 第 1 行 = 上一句，第 2 行 = 当前句，后面依次
+                tvCurrent?.text = prev
+                if (lines >= 2) {
+                    tvNext?.visibility = View.VISIBLE
+                    tvNext?.text = if (cur.isBlank()) "等待朗读…" else cur
+                } else {
+                    tvNext?.visibility = View.GONE
+                }
+                if (lines >= 3 && s1.isNotBlank()) {
+                    tvNext2?.visibility = View.VISIBLE
+                    tvNext2?.text = s1
+                } else {
+                    tvNext2?.visibility = View.GONE
+                }
+                if (lines >= 4 && s2.isNotBlank()) {
+                    tvNext3?.visibility = View.VISIBLE
+                    tvNext3?.text = s2
+                } else {
+                    tvNext3?.visibility = View.GONE
+                }
+                if (lines >= 5 && s3.isNotBlank()) {
+                    tvNext4?.visibility = View.VISIBLE
+                    tvNext4?.text = s3
+                } else {
+                    tvNext4?.visibility = View.GONE
+                }
             } else {
-                tvNext?.visibility = View.GONE
-            }
-
-            if (lines >= 3 && s2.isNotBlank()) {
-                tvNext2?.visibility = View.VISIBLE
-                tvNext2?.text = s2
-            } else {
-                tvNext2?.visibility = View.GONE
-            }
-
-            if (lines >= 4 && s3.isNotBlank()) {
-                tvNext3?.visibility = View.VISIBLE
-                tvNext3?.text = s3
-            } else {
-                tvNext3?.visibility = View.GONE
-            }
-
-            if (lines >= 5 && s4.isNotBlank()) {
-                tvNext4?.visibility = View.VISIBLE
-                tvNext4?.text = s4
-            } else {
-                tvNext4?.visibility = View.GONE
+                tvCurrent?.text = if (cur.isBlank()) "等待朗读…" else cur
+                if (lines >= 2 && s1.isNotBlank()) {
+                    tvNext?.visibility = View.VISIBLE
+                    tvNext?.text = s1
+                } else {
+                    tvNext?.visibility = View.GONE
+                }
+                if (lines >= 3 && s2.isNotBlank()) {
+                    tvNext2?.visibility = View.VISIBLE
+                    tvNext2?.text = s2
+                } else {
+                    tvNext2?.visibility = View.GONE
+                }
+                if (lines >= 4 && s3.isNotBlank()) {
+                    tvNext3?.visibility = View.VISIBLE
+                    tvNext3?.text = s3
+                } else {
+                    tvNext3?.visibility = View.GONE
+                }
+                if (lines >= 5 && s4.isNotBlank()) {
+                    tvNext4?.visibility = View.VISIBLE
+                    tvNext4?.text = s4
+                } else {
+                    tvNext4?.visibility = View.GONE
+                }
             }
 
             cbLines?.text = "${lines}行"
@@ -803,6 +853,7 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             showToast("请先授予悬浮窗权限")
             return
         }
+        AppState.floatCollapsed = false
         val view = LayoutInflater.from(this).inflate(R.layout.floating_window, null)
         floatView = view
 
@@ -1054,7 +1105,33 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             it.setOnClickListener { cycleFloatTheme() }
         }
         cbLock = makeControlButton("🔓", 38).also {
-            it.setOnClickListener { toggleLock() }
+            it.setOnClickListener { showToast("双击小锁收起，锁定后长按小锁收起") }
+        }
+
+        val gesture = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent): Boolean = true
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                showToast("双击小锁收起，锁定后长按小锁收起")
+                return true
+            }
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                if (!AppState.floatLocked) {
+                    collapseFloat()
+                } else {
+                    toggleLock()
+                }
+                return true
+            }
+            override fun onLongPress(e: MotionEvent) {
+                if (AppState.floatLocked) {
+                    collapseFloat()
+                }
+            }
+        })
+
+        cbLock?.setOnTouchListener { _, event ->
+            gesture.onTouchEvent(event)
+            true
         }
 
         bar.addView(cbPrev)
@@ -1156,7 +1233,7 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         val lp = controlBarParams ?: return
         val fv = floatView ?: return
         val fp = floatParams ?: return
-        if (!isFloating || AppState.floatLocked) return
+        if (!isFloating || AppState.floatLocked || AppState.floatCollapsed) return
 
         val screen = screenSize()
 
@@ -1230,12 +1307,15 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         val gesture = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent): Boolean = true
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                showToast("双击小锁解锁")
+                showToast("双击小锁解锁，长按小锁收起")
                 return true
             }
             override fun onDoubleTap(e: MotionEvent): Boolean {
                 toggleLock()
                 return true
+            }
+            override fun onLongPress(e: MotionEvent) {
+                collapseFloat()
             }
         })
 
@@ -1269,7 +1349,7 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         val lp = lockParams ?: return
         val fv = floatView ?: return
         val fp = floatParams ?: return
-        if (!isFloating || !AppState.floatLocked) return
+        if (!isFloating || !AppState.floatLocked || AppState.floatCollapsed) return
 
         val screen = screenSize()
         val size = dp(40)
@@ -1339,16 +1419,211 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             hideControlBar()
             showLockHandle()
             floatView?.post { positionLockHandle() }
-            showToast("已锁定穿透：双击面板外小锁解锁，或通知栏解锁")
+            showToast("已锁定穿透：双击小锁解锁，长按小锁收起")
         } else {
             hideLockHandle()
             showControlBar()
             floatView?.post {
                 positionControlBar()
             }
-            showToast("已解锁：可拖动面板和点击外侧图标")
+            showToast("已解锁：可拖动面板，双击小锁可收起")
         }
         notifyState()
+    }
+
+    private fun showCollapsedButton() {
+        if (collapsedView != null) {
+            positionCollapsedButton()
+            return
+        }
+        if (!Settings.canDrawOverlays(this)) return
+
+        val size = dp(44)
+        val theme = AppState.floatThemes.getOrElse(AppState.floatThemeIndex) {
+            AppState.floatThemes[0]
+        }
+        val bg = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(0xCC000000.toInt())
+            setStroke(dp(1), theme.accent)
+        }
+        val cv = TextView(this).apply {
+            text = "📖"
+            textSize = 20f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = bg
+            elevation = dp(4).toFloat()
+        }
+
+        val lp = WindowManager.LayoutParams(
+            size,
+            size,
+            overlayType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+        }
+
+        val screen = screenSize()
+        var x = AppState.collapsedX
+        var y = AppState.collapsedY
+        if (x < 0 || x > screen.x) x = (screen.x - size - dp(12)).coerceAtLeast(dp(8))
+        if (y < 0 || y > screen.y) y = (screen.y / 3).coerceAtLeast(dp(48))
+        lp.x = x
+        lp.y = y
+
+        val gesture = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent): Boolean = true
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                expandFloat()
+                return true
+            }
+        })
+
+        var downRawX = 0f
+        var downRawY = 0f
+        var startX = 0
+        var startY = 0
+        var moved = false
+
+        cv.setOnTouchListener { _, event ->
+            gesture.onTouchEvent(event)
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = event.rawX
+                    downRawY = event.rawY
+                    startX = lp.x
+                    startY = lp.y
+                    moved = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (event.rawX - downRawX).toInt()
+                    val dy = (event.rawY - downRawY).toInt()
+                    if (abs(dx) > dp(4) || abs(dy) > dp(4)) moved = true
+                    if (moved) {
+                        val sc = screenSize()
+                        lp.x = (startX + dx).coerceIn(0, (sc.x - size).coerceAtLeast(0))
+                        lp.y = (startY + dy).coerceIn(dp(8), (sc.y - size - dp(48)).coerceAtLeast(dp(8)))
+                        try {
+                            windowManager.updateViewLayout(cv, lp)
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+                MotionEvent.ACTION_UP,
+                MotionEvent.ACTION_CANCEL -> {
+                    if (moved) {
+                        val sc = screenSize()
+                        lp.x = if (lp.x + size / 2 < sc.x / 2) 0 else (sc.x - size).coerceAtLeast(0)
+                        try {
+                            windowManager.updateViewLayout(cv, lp)
+                        } catch (_: Exception) {
+                        }
+                        AppState.collapsedX = lp.x
+                        AppState.collapsedY = lp.y
+                        Prefs.saveSettings(this)
+                    }
+                }
+            }
+            true
+        }
+
+        collapsedView = cv
+        collapsedParams = lp
+        windowManager.addView(cv, lp)
+    }
+
+    private fun hideCollapsedButton() {
+        collapsedView?.let {
+            try {
+                windowManager.removeView(it)
+            } catch (_: Exception) {
+            }
+        }
+        collapsedView = null
+        collapsedParams = null
+    }
+
+    private fun positionCollapsedButton() {
+        val lp = collapsedParams ?: return
+        val sc = screenSize()
+        val size = dp(44)
+        lp.x = lp.x.coerceIn(0, (sc.x - size).coerceAtLeast(0))
+        lp.y = lp.y.coerceIn(dp(8), (sc.y - size - dp(48)).coerceAtLeast(dp(8)))
+        try {
+            collapsedView?.let { windowManager.updateViewLayout(it, lp) }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun collapseFloat() {
+        if (!AppState.floatVisible && floatView == null) {
+            showToast("悬浮窗未显示")
+            return
+        }
+        AppState.floatCollapsed = true
+        Prefs.saveSettings(this)
+        saveFloatPosition()
+        hideControlBar()
+        hideLockHandle()
+        val v = floatView
+        if (v != null) {
+            try {
+                windowManager.removeView(v)
+            } catch (_: Exception) {
+            }
+        }
+        floatView = null
+        tvCurrent = null
+        tvNext = null
+        tvNext2 = null
+        tvNext3 = null
+        tvNext4 = null
+        floatControls = null
+        floatParams = null
+        isFloating = false
+        showCollapsedButton()
+        notifyState()
+        showToast("悬浮窗已收起，双击图标展开")
+    }
+
+    private fun expandFloat() {
+        hideCollapsedButton()
+        AppState.floatCollapsed = false
+        Prefs.saveSettings(this)
+        showFloat()
+        notifyState()
+        if (AppState.floatLocked) {
+            showLockHandle()
+            floatView?.post { positionLockHandle() }
+        } else {
+            showControlBar()
+            floatView?.post { positionControlBar() }
+        }
+    }
+
+    private fun hideAllFloatingWindows() {
+        hideControlBar()
+        hideLockHandle()
+        hideCollapsedButton()
+        val v = floatView
+        if (v != null) {
+            try {
+                windowManager.removeView(v)
+            } catch (_: Exception) {
+            }
+        }
+        floatView = null
+        tvCurrent = null
+        tvNext = null
+        tvNext2 = null
+        tvNext3 = null
+        tvNext4 = null
+        floatControls = null
+        floatParams = null
+        isFloating = false
     }
 
     private fun snapToEdge() {
@@ -1356,7 +1631,6 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         val p = floatParams ?: return
         val screen = screenSize()
         val w = view.width.coerceAtLeast(dp(100))
-        val margin = dp(8)
         p.x = if (p.x + w / 2 < screen.x / 2) 0 else (screen.x - w).coerceAtLeast(0)
         try {
             windowManager.updateViewLayout(view, p)
@@ -1377,6 +1651,8 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
     private fun resetFloatPos() {
         AppState.floatX = -1
         AppState.floatY = -1
+        AppState.collapsedX = -1
+        AppState.collapsedY = -1
         Prefs.saveSettings(this)
         if (isFloating && floatView != null && floatParams != null) {
             val screen = screenSize()
@@ -1391,30 +1667,28 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             saveFloatPosition()
             positionControlBar()
             positionLockHandle()
+        } else if (collapsedView != null && collapsedParams != null) {
+            val screen = screenSize()
+            val p = collapsedParams!!
+            p.x = (screen.x - dp(44) - dp(12)).coerceAtLeast(0)
+            p.y = (screen.y / 3).coerceAtLeast(dp(48))
+            try {
+                windowManager.updateViewLayout(collapsedView, p)
+            } catch (_: Exception) {
+            }
+            AppState.collapsedX = p.x
+            AppState.collapsedY = p.y
+            Prefs.saveSettings(this)
         }
         showToast("悬浮窗位置已重置")
     }
 
     private fun hideFloat() {
-        hideControlBar()
-        hideLockHandle()
-        val v = floatView
-        if (v != null) {
-            try {
-                windowManager.removeView(v)
-            } catch (_: Exception) {
-            }
-        }
-        floatView = null
-        tvCurrent = null
-        tvNext = null
-        tvNext2 = null
-        tvNext3 = null
-        tvNext4 = null
-        floatControls = null
-        floatParams = null
-        isFloating = false
+        hideAllFloatingWindows()
         AppState.floatVisible = false
+        AppState.floatCollapsed = false
+        AppState.floatLocked = false
+        Prefs.saveSettings(this)
     }
 
     private fun screenSize(): Point {
@@ -1457,6 +1731,8 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
                 saveFloatPosition()
                 positionControlBar()
                 positionLockHandle()
+            } else if (collapsedView != null) {
+                positionCollapsedButton()
             }
         }
     }
@@ -1468,7 +1744,7 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             unregisterReceiver(noisyReceiver)
         } catch (_: Exception) {
         }
-        hideFloat()
+        hideAllFloatingWindows()
         activeUtteranceId = null
         tts?.stop()
         tts?.shutdown()
@@ -1491,8 +1767,12 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         const val ACTION_NEXT_CHAPTER = "ACTION_NEXT_CHAPTER"
         const val ACTION_SEEK_SENTENCE = "ACTION_SEEK_SENTENCE"
         const val ACTION_TOGGLE_FLOAT = "ACTION_TOGGLE_FLOAT"
+        const val ACTION_COLLAPSE_FLOAT = "ACTION_COLLAPSE_FLOAT"
+        const val ACTION_EXPAND_FLOAT = "ACTION_EXPAND_FLOAT"
         const val ACTION_TOGGLE_LOCK = "ACTION_TOGGLE_LOCK"
         const val ACTION_UNLOCK_FLOAT = "ACTION_UNLOCK_FLOAT"
+        const val ACTION_CYCLE_LINES = "ACTION_CYCLE_LINES"
+        const val ACTION_CYCLE_THEME = "ACTION_CYCLE_THEME"
         const val ACTION_UPDATE_FLOAT_SETTINGS = "ACTION_UPDATE_FLOAT_SETTINGS"
         const val ACTION_UPDATE_TTS_PARAMS = "ACTION_UPDATE_TTS_PARAMS"
         const val ACTION_SET_TIMER = "ACTION_SET_TIMER"
