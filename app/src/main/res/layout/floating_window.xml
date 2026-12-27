@@ -96,4 +96,28 @@
         android:text=""
         android:textColor="#999999"
         android:textSize="12sp" />
+
+    <TextView
+        android:id="@+id/tvNext3"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:ellipsize="end"
+        android:maxLines="2"
+        android:text=""
+        android:textColor="#888888"
+        android:textSize="11sp"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/tvNext4"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:ellipsize="end"
+        android:maxLines="2"
+        android:text=""
+        android:textColor="#777777"
+        android:textSize="11sp"
+        android:visibility="gone" />
 </LinearLayout>
