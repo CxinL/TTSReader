@@ -41,6 +41,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnFloatToggle: Button
     private lateinit var btnLockToggle: Button
     private lateinit var btnPrevLineToggle: Button
+    private lateinit var btnStrokeToggle: Button
+    private lateinit var seekStrokeWidth: SeekBar
+    private lateinit var tvStrokeWidthVal: TextView
     private lateinit var seekSpeed: SeekBar
     private lateinit var tvSpeedVal: TextView
     private lateinit var seekPitch: SeekBar
@@ -130,6 +133,9 @@ class MainActivity : AppCompatActivity() {
         btnFloatToggle = findViewById(R.id.btnFloatToggle)
         btnLockToggle = findViewById(R.id.btnLockToggle)
         btnPrevLineToggle = findViewById(R.id.btnPrevLineToggle)
+        btnStrokeToggle = findViewById(R.id.btnStrokeToggle)
+        seekStrokeWidth = findViewById(R.id.seekStrokeWidth)
+        tvStrokeWidthVal = findViewById(R.id.tvStrokeWidthVal)
         seekSpeed = findViewById(R.id.seekSpeed)
         tvSpeedVal = findViewById(R.id.tvSpeedVal)
         seekPitch = findViewById(R.id.seekPitch)
@@ -232,6 +238,33 @@ class MainActivity : AppCompatActivity() {
                 Toast.LENGTH_SHORT
             ).show()
         }
+
+        btnStrokeToggle.setOnClickListener {
+            AppState.strokeEnabled = !AppState.strokeEnabled
+            pushFloatSettings()
+            refreshUi()
+            Toast.makeText(
+                this,
+                if (AppState.strokeEnabled) "字体描边已开启" else "字体描边已关闭",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+
+        seekStrokeWidth.max = 5
+        seekStrokeWidth.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser || updatingUi) return
+                val v = (progress + 1).coerceIn(1, 6)
+                AppState.strokeWidthDp = v
+                tvStrokeWidthVal.text = "${v}dp"
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                pushFloatSettings()
+            }
+        })
 
         btnLines1.setOnClickListener { setLineCount(1) }
         btnLines2.setOnClickListener { setLineCount(2) }
@@ -637,12 +670,20 @@ class MainActivity : AppCompatActivity() {
         } else {
             "显示上一句：关闭（点击切换）"
         }
+        btnStrokeToggle.text = if (AppState.strokeEnabled) {
+            "字体描边：开启（点击切换）"
+        } else {
+            "字体描边：关闭（点击切换）"
+        }
 
         updatingUi = true
         seekSpeed.progress = ((AppState.speed - 0.5f) * 100).toInt().coerceIn(0, 450)
         tvSpeedVal.text = String.format(Locale.US, "%.2fx", AppState.speed)
         seekPitch.progress = ((AppState.pitch - 0.5f) * 100).toInt().coerceIn(0, 100)
         tvPitchVal.text = String.format(Locale.US, "%.2fx", AppState.pitch)
+
+        seekStrokeWidth.progress = (AppState.strokeWidthDp - 1).coerceIn(0, 5)
+        tvStrokeWidthVal.text = "${AppState.strokeWidthDp}dp"
 
         seekFontSize.progress = (AppState.floatFontSize - 12).coerceIn(0, 16)
         tvFontSizeVal.text = "${AppState.floatFontSize}sp"
