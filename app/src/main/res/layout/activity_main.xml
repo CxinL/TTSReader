@@ -22,7 +22,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="听书助手 2.3"
+                android:text="听书助手 2.4"
                 android:textSize="24sp"
                 android:textStyle="bold" />
 
@@ -364,6 +364,43 @@
                     android:text="显示上一句：关闭（点击切换）"
                     android:textAllCaps="false"
                     android:textSize="12sp" />
+
+                <Button
+                    android:id="@+id/btnStrokeToggle"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:layout_marginTop="8dp"
+                    android:text="字体描边：关闭（点击切换）"
+                    android:textAllCaps="false"
+                    android:textSize="12sp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="56dp"
+                        android:layout_height="wrap_content"
+                        android:text="描边宽"
+                        android:textSize="12sp" />
+
+                    <SeekBar
+                        android:id="@+id/seekStrokeWidth"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1" />
+
+                    <TextView
+                        android:id="@+id/tvStrokeWidthVal"
+                        android:layout_width="56dp"
+                        android:layout_height="wrap_content"
+                        android:gravity="end"
+                        android:text="2dp"
+                        android:textSize="12sp" />
+                </LinearLayout>
 
                 <TextView
                     android:layout_width="wrap_content"
