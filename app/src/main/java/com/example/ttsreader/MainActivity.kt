@@ -15,6 +15,7 @@ import android.os.Looper
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.text.TextUtils
+import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
@@ -51,10 +52,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvAlphaVal: TextView
     private lateinit var seekCornerRadius: SeekBar
     private lateinit var tvCornerVal: TextView
+    private lateinit var tvScreenInfo: TextView
     private lateinit var btnFloatTheme: Button
     private lateinit var btnLines1: Button
     private lateinit var btnLines2: Button
     private lateinit var btnLines3: Button
+    private lateinit var btnLines4: Button
+    private lateinit var btnLines5: Button
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -136,10 +140,13 @@ class MainActivity : AppCompatActivity() {
         tvAlphaVal = findViewById(R.id.tvAlphaVal)
         seekCornerRadius = findViewById(R.id.seekCornerRadius)
         tvCornerVal = findViewById(R.id.tvCornerVal)
+        tvScreenInfo = findViewById(R.id.tvScreenInfo)
         btnFloatTheme = findViewById(R.id.btnFloatTheme)
         btnLines1 = findViewById(R.id.btnLines1)
         btnLines2 = findViewById(R.id.btnLines2)
         btnLines3 = findViewById(R.id.btnLines3)
+        btnLines4 = findViewById(R.id.btnLines4)
+        btnLines5 = findViewById(R.id.btnLines5)
     }
 
     private fun setupListeners() {
@@ -216,6 +223,8 @@ class MainActivity : AppCompatActivity() {
         btnLines1.setOnClickListener { setLineCount(1) }
         btnLines2.setOnClickListener { setLineCount(2) }
         btnLines3.setOnClickListener { setLineCount(3) }
+        btnLines4.setOnClickListener { setLineCount(4) }
+        btnLines5.setOnClickListener { setLineCount(5) }
 
         setupTtsSeekBars()
         setupFloatSettingViews()
@@ -284,8 +293,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupFloatSettingViews() {
         seekFontSize.max = 16
-        // 宽度从 160dp 到 800dp，方便平板使用
-        seekFloatWidth.max = 640
+        // 宽度 160dp ~ 1600dp，适合手机与大屏平板
+        seekFloatWidth.max = 1440
         seekFloatAlpha.max = 80
         seekCornerRadius.max = 32
 
@@ -355,6 +364,16 @@ class MainActivity : AppCompatActivity() {
             refreshUi()
         }
 
+        findViewById<Button>(R.id.btnAutoWidth).setOnClickListener {
+            val target = (getScreenWidthDp() * 0.90f).toInt().coerceIn(160, 1600)
+            applyAutoWidth(target, "已适配当前屏幕宽度 90%：${target}dp")
+        }
+
+        findViewById<Button>(R.id.btnAutoWidthFull).setOnClickListener {
+            val target = getScreenWidthDp().coerceIn(160, 1600)
+            applyAutoWidth(target, "已铺满当前屏幕：${target}dp")
+        }
+
         findViewById<Button>(R.id.btnResetFloatPos).setOnClickListener {
             AppState.floatX = -1
             AppState.floatY = -1
@@ -370,10 +389,46 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun setLineCount(count: Int) {
-        AppState.lineCount = count
+    private fun applyAutoWidth(targetDp: Int, toastMsg: String) {
+        AppState.floatWidthDp = targetDp
+        updatingUi = true
+        seekFloatWidth.progress = (targetDp - 160).coerceIn(0, 1440)
+        tvWidthVal.text = "${targetDp}dp"
+        updatingUi = false
         pushFloatSettings()
         refreshUi()
+        Toast.makeText(this, toastMsg, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun getScreenWidthPx(): Int {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            windowManager.currentWindowMetrics.bounds.width()
+        } else {
+            val dm = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay.getRealMetrics(dm)
+            dm.widthPixels
+        }
+    }
+
+    private fun getScreenWidthDp(): Int {
+        val density = resources.displayMetrics.density.coerceAtLeast(0.1f)
+        return (getScreenWidthPx() / density).toInt()
+    }
+
+    private fun updateScreenInfo() {
+        val isLand = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val orient = if (isLand) "横屏" else "竖屏"
+        val dpW = getScreenWidthDp()
+        val pxW = getScreenWidthPx()
+        tvScreenInfo.text = "当前屏幕：$orient · 可用宽度 ${dpW}dp（${pxW}px）"
+    }
+
+    private fun setLineCount(count: Int) {
+        AppState.lineCount = count.coerceIn(1, 5)
+        pushFloatSettings()
+        refreshUi()
+        Toast.makeText(this, "悬浮窗将显示 ${AppState.lineCount} 行", Toast.LENGTH_SHORT).show()
     }
 
     private fun pushFloatSettings() {
@@ -559,6 +614,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshUi() {
         refreshEngineText()
+        updateScreenInfo()
 
         btnFloatToggle.text = if (AppState.floatVisible) "隐藏悬浮窗" else "显示悬浮窗"
         btnLockToggle.text = if (AppState.floatLocked) "解锁悬浮窗（当前穿透）" else "锁定悬浮窗（穿透）"
@@ -571,8 +627,7 @@ class MainActivity : AppCompatActivity() {
 
         seekFontSize.progress = (AppState.floatFontSize - 12).coerceIn(0, 16)
         tvFontSizeVal.text = "${AppState.floatFontSize}sp"
-        // 宽度进度 0~640，对应 160~800dp
-        seekFloatWidth.progress = (AppState.floatWidthDp - 160).coerceIn(0, 640)
+        seekFloatWidth.progress = (AppState.floatWidthDp - 160).coerceIn(0, 1440)
         tvWidthVal.text = "${AppState.floatWidthDp}dp"
         seekFloatAlpha.progress = (AppState.floatAlphaPercent - 20).coerceIn(0, 80)
         tvAlphaVal.text = "${AppState.floatAlphaPercent}%"
@@ -593,6 +648,8 @@ class MainActivity : AppCompatActivity() {
         btnLines1.alpha = if (AppState.lineCount == 1) 1f else 0.45f
         btnLines2.alpha = if (AppState.lineCount == 2) 1f else 0.45f
         btnLines3.alpha = if (AppState.lineCount == 3) 1f else 0.45f
+        btnLines4.alpha = if (AppState.lineCount == 4) 1f else 0.45f
+        btnLines5.alpha = if (AppState.lineCount == 5) 1f else 0.45f
     }
 
     private fun updateTimerText() {
@@ -632,6 +689,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        updateScreenInfo()
+        refreshUi()
+    }
+
     override fun onStart() {
         super.onStart()
         ContextCompat.registerReceiver(
@@ -649,6 +712,7 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         checkTtsEngine()
         refreshBookshelf()
+        updateScreenInfo()
         refreshUi()
     }
 
