@@ -22,7 +22,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="听书助手 2.2"
+                android:text="听书助手 2.3"
                 android:textSize="24sp"
                 android:textStyle="bold" />
 
@@ -355,6 +355,15 @@
                         android:textAllCaps="false"
                         android:textSize="11sp" />
                 </LinearLayout>
+
+                <Button
+                    android:id="@+id/btnPrevLineToggle"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:layout_marginTop="8dp"
+                    android:text="显示上一句：关闭（点击切换）"
+                    android:textAllCaps="false"
+                    android:textSize="12sp" />
 
                 <TextView
                     android:layout_width="wrap_content"
