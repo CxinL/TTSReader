@@ -20,11 +20,33 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug
+      - name: Prepare signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            keytool -genkeypair -v -keystore my-release-key.jks -keyalg RSA -keysize 2048 -validity 10000 -alias ttsreader -storepass ttsreader123456 -keypass ttsreader123456 -dname "CN=TtsReader, OU=Personal, O=Personal, L=City, ST=State, C=CN"
+            base64 -w 0 my-release-key.jks > KEYSTORE_BASE64.txt
+            echo "SKIP_BUILD=true" >> $GITHUB_ENV
+          else
+            echo "$KEYSTORE_BASE64" | base64 --decode > my-release-key.jks
+            echo "SKIP_BUILD=false" >> $GITHUB_ENV
+          fi
 
-      - name: Upload APK
+      - name: Upload keystore base64 first time
+        if: env.SKIP_BUILD == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: TtsReader-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: keystore_base64_text
+          path: KEYSTORE_BASE64.txt
+
+      - name: Build Release APK
+        if: env.SKIP_BUILD != 'true'
+        run: ./gradlew assembleRelease
+
+      - name: Upload APK
+        if: env.SKIP_BUILD != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: TtsReader-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
