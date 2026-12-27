@@ -112,29 +112,27 @@ object AppState {
 
     fun currentChapter(): Chapter? = chapters.getOrNull(chapterIndex)
 
-    fun currentSentence(): String =
-        currentChapter()?.sentences?.getOrNull(sentenceIndex) ?: ""
-
-    fun nextSentence(): String {
-        val ch = currentChapter() ?: return ""
-        if (sentenceIndex + 1 < ch.sentences.size) {
-            return ch.sentences[sentenceIndex + 1]
+    // 从当前句向后数 offset 句（0 = 当前，1 = 下一句，2 = 下下句，3/4 依次），可跨章节
+    fun sentenceAtOffset(offset: Int): String {
+        if (chapters.isEmpty()) return ""
+        var remain = sentenceIndex + offset
+        var chIdx = chapterIndex
+        while (chIdx < chapters.size) {
+            val ch = chapters[chIdx]
+            if (remain < ch.sentences.size) {
+                return ch.sentences[remain]
+            }
+            remain -= ch.sentences.size
+            chIdx++
         }
-        val nextCh = chapters.getOrNull(chapterIndex + 1) ?: return ""
-        return nextCh.sentences.firstOrNull() ?: ""
+        return ""
     }
 
-    fun nextNextSentence(): String {
-        val ch = currentChapter() ?: return ""
-        if (sentenceIndex + 2 < ch.sentences.size) {
-            return ch.sentences[sentenceIndex + 2]
-        }
-        val nextCh = chapters.getOrNull(chapterIndex + 1) ?: return ""
-        if (sentenceIndex + 1 == ch.sentences.size) {
-            return nextCh.sentences.getOrNull(1) ?: ""
-        }
-        return nextCh.sentences.firstOrNull() ?: ""
-    }
+    fun currentSentence(): String = sentenceAtOffset(0)
+    fun nextSentence(): String = sentenceAtOffset(1)
+    fun nextNextSentence(): String = sentenceAtOffset(2)
+    fun next3Sentence(): String = sentenceAtOffset(3)
+    fun next4Sentence(): String = sentenceAtOffset(4)
 }
 
 object BookParser {
@@ -326,6 +324,7 @@ object BookStore {
         return item
     }
 
+    // chapter/sentence 传 -1 表示不更新（例如只翻页时不改朗读进度）
     fun updateProgress(
         c: Context,
         uri: String,
@@ -335,11 +334,9 @@ object BookStore {
     ) {
         val list = load(c)
         val item = list.firstOrNull { it.uri == uri } ?: return
-        item.chapter = chapter
-        item.sentence = sentence
-        if (page != null) {
-            item.page = page
-        }
+        if (chapter >= 0) item.chapter = chapter
+        if (sentence >= 0) item.sentence = sentence
+        if (page != null) item.page = page
         save(c, list)
     }
 
@@ -361,7 +358,7 @@ object Prefs {
         val p = sp(c)
         AppState.speed = p.getFloat("speed", 1.0f)
         AppState.pitch = p.getFloat("pitch", 1.0f)
-        AppState.lineCount = p.getInt("lineCount", 2)
+        AppState.lineCount = p.getInt("lineCount", 2).coerceIn(1, 5)
         AppState.floatFontSize = p.getInt("floatFontSize", 16)
         AppState.floatAlphaPercent = p.getInt("floatAlphaPercent", 85)
         AppState.floatWidthDp = p.getInt("floatWidthDp", 280)
