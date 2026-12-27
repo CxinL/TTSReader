@@ -22,7 +22,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="听书助手 2.4"
+                android:text="听书助手 2.5"
                 android:textSize="24sp"
                 android:textStyle="bold" />
 
@@ -366,6 +366,15 @@
                     android:textSize="12sp" />
 
                 <Button
+                    android:id="@+id/btnAutoFitToggle"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:layout_marginTop="8dp"
+                    android:text="自动适配屏幕字数：开启（点击切换）"
+                    android:textAllCaps="false"
+                    android:textSize="12sp" />
+
+                <Button
                     android:id="@+id/btnStrokeToggle"
                     android:layout_width="match_parent"
                     android:layout_height="42dp"
@@ -690,6 +699,18 @@
                         android:minWidth="0dp"
                         android:padding="0dp"
                         android:text="30分"
+                        android:textAllCaps="false"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/btnTimer45"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginLeft="4dp"
+                        android:layout_weight="1"
+                        android:minWidth="0dp"
+                        android:padding="0dp"
+                        android:text="45分"
                         android:textAllCaps="false"
                         android:textSize="12sp" />
 
