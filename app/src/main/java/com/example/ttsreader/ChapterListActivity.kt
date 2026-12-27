@@ -48,7 +48,6 @@ class ChapterListActivity : AppCompatActivity() {
             }
         }
 
-        // 自动滚动到当前章节附近
         if (chapters.isNotEmpty() && currentChapter in chapters.indices) {
             val target = (currentChapter - 2).coerceAtLeast(0)
             listView.post {
@@ -64,6 +63,11 @@ class ChapterListActivity : AppCompatActivity() {
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
             val density = resources.displayMetrics.density
+            val isNight = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
+            val normalColor = if (isNight) 0xFFDDDDDD.toInt() else 0xFF222222.toInt()
+            val subColor = if (isNight) 0xFF999999.toInt() else 0xFF888888.toInt()
+            val accent = if (isNight) 0xFF7FB3FF.toInt() else 0xFF4F6BED.toInt()
+
             val root = (convertView as? LinearLayout) ?: LinearLayout(this@ChapterListActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -84,14 +88,14 @@ class ChapterListActivity : AppCompatActivity() {
                 textSize = 12f
                 gravity = Gravity.CENTER
                 width = (40 * density).toInt()
-                setTextColor(if (isCurrent) 0xFF4F6BED.toInt() else 0xFF888888.toInt())
+                setTextColor(if (isCurrent) accent else subColor)
             }
 
             val titleTv = TextView(this@ChapterListActivity).apply {
                 text = ch.title
                 textSize = 15f
                 maxLines = 2
-                setTextColor(if (isCurrent) 0xFF4F6BED.toInt() else 0xFF222222.toInt())
+                setTextColor(if (isCurrent) accent else normalColor)
                 setTypeface(typeface, if (isCurrent) Typeface.BOLD else Typeface.NORMAL)
                 layoutParams = LinearLayout.LayoutParams(
                     0,
