@@ -63,7 +63,6 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
     private var tvNext4: StrokeTextView? = null
     private var isFloating = false
 
-    // 外侧 5 个透明控件：⏮ / ▶⏸ / ⏭ / 📖📕 / 🔓🔒
     private var controlBarView: LinearLayout? = null
     private var controlBarParams: WindowManager.LayoutParams? = null
     private var cbPrev: TextView? = null
@@ -123,9 +122,17 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
     private val timerRunnable = Runnable {
         if (AppState.timerEndAt > 0) {
             AppState.timerEndAt = 0L
+            AppState.timerMinutes = 0
             pauseInternal()
             showToast("定时结束，已暂停朗读")
             notifyState()
+        }
+    }
+
+    private val notifyTicker = object : Runnable {
+        override fun run() {
+            updateNotification()
+            mainHandler.postDelayed(this, 1000)
         }
     }
 
@@ -383,7 +390,20 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             ACTION_NEXT_CHAPTER -> nextChapter()
             ACTION_SEEK_SENTENCE -> seekSentence(intent.getIntExtra("index", 0))
             ACTION_TOGGLE_FLOAT -> {
-                if (isFloating || AppState.floatVisible || AppState.floatCollapsed) hideFloat() else showFloat()
+                if (AppState.floatVisible || isFloating || AppState.floatCollapsed) {
+                    hideFloat()
+                    AppState.floatVisible = false
+                    AppState.floatCollapsed = false
+                    Prefs.saveSettings(this)
+                } else {
+                    if (AppState.floatCollapsed) {
+                        showCollapsedButton()
+                    } else {
+                        showFloat()
+                    }
+                    AppState.floatVisible = true
+                    Prefs.saveSettings(this)
+                }
                 notifyState()
             }
             ACTION_COLLAPSE_FLOAT -> collapseFloat()
@@ -392,6 +412,7 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             ACTION_UNLOCK_FLOAT -> if (AppState.floatLocked) toggleLock()
             ACTION_CYCLE_LINES -> cycleLineCount()
             ACTION_CYCLE_THEME -> cycleFloatTheme()
+            ACTION_CYCLE_TIMER -> cycleTimer()
             ACTION_UPDATE_FLOAT_SETTINGS -> applyFloatStyle()
             ACTION_UPDATE_TTS_PARAMS -> {
                 tts?.setSpeechRate(AppState.speed.coerceIn(0.5f, 5.0f))
@@ -409,6 +430,17 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         return START_STICKY
     }
 
+    private fun cycleTimer() {
+        val next = when (AppState.timerMinutes) {
+            0 -> 15
+            15 -> 30
+            30 -> 45
+            45 -> 60
+            else -> 0
+        }
+        setTimer(next)
+    }
+
     private fun stopEverything() {
         activeUtteranceId = null
         tts?.stop()
@@ -424,6 +456,7 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         resumedOnFocusGain = false
         mainHandler.removeCallbacks(timerRunnable)
         AppState.timerEndAt = 0L
+        AppState.timerMinutes = 0
         notifyState()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -442,16 +475,32 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
 
     private fun setTimer(minutes: Int) {
         mainHandler.removeCallbacks(timerRunnable)
-        if (minutes <= 0) {
+        AppState.timerMinutes = minutes.coerceAtLeast(0)
+        if (AppState.timerMinutes <= 0) {
             AppState.timerEndAt = 0L
             showToast("已关闭定时关闭")
         } else {
-            val ms = minutes * 60_000L
+            val ms = AppState.timerMinutes * 60_000L
             AppState.timerEndAt = System.currentTimeMillis() + ms
             mainHandler.postDelayed(timerRunnable, ms)
-            showToast("将在 $minutes 分钟后暂停朗读")
+            showToast("将在 ${AppState.timerMinutes} 分钟后暂停朗读")
         }
+        updateTimerText()
         notifyState()
+    }
+
+    private fun updateTimerText() {
+        val rv = RemoteViews(packageName, R.layout.notification_controls)
+        val end = AppState.timerEndAt
+        val text = if (end > System.currentTimeMillis()) {
+            val totalSec = ((end - System.currentTimeMillis()) / 1000).toInt()
+            val m = totalSec / 60
+            val s = totalSec % 60
+            String.format(Locale.US, "%02d:%02d", m, s)
+        } else {
+            "定时"
+        }
+        rv.setTextViewText(R.id.notifTimer, text)
     }
 
     private fun startForegroundWithNotification() {
@@ -469,6 +518,8 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         } else {
             startForeground(NOTIFY_ID, notification)
         }
+        mainHandler.removeCallbacks(notifyTicker)
+        mainHandler.postDelayed(notifyTicker, 1000)
     }
 
     private fun buildNotification(): Notification {
@@ -479,6 +530,17 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         val rv = RemoteViews(packageName, R.layout.notification_controls)
         rv.setTextViewText(R.id.notifTitle, contentTitle)
         rv.setTextViewText(R.id.notifPlay, if (AppState.isPlaying) "⏸" else "▶")
+
+        val end = AppState.timerEndAt
+        val timerText = if (end > System.currentTimeMillis()) {
+            val totalSec = ((end - System.currentTimeMillis()) / 1000).toInt()
+            val m = totalSec / 60
+            val s = totalSec % 60
+            String.format(Locale.US, "%02d:%02d", m, s)
+        } else {
+            "定时"
+        }
+        rv.setTextViewText(R.id.notifTimer, timerText)
         rv.setTextViewText(R.id.notifLines, "${AppState.lineCount}行")
         rv.setTextViewText(
             R.id.notifTheme,
@@ -486,27 +548,14 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         )
         rv.setTextViewText(
             R.id.notifToggleFloat,
-            if (AppState.floatCollapsed) "展开悬浮窗" else "收起悬浮窗"
-        )
-        rv.setTextViewText(
-            R.id.notifLock,
-            if (AppState.floatLocked) "解锁" else "锁定"
+            if (AppState.floatVisible || AppState.floatCollapsed) "隐藏悬浮窗" else "显示悬浮窗"
         )
 
-        rv.setOnClickPendingIntent(R.id.notifPrev, servicePendingIntent(ACTION_PREV_SENTENCE, 1))
-        rv.setOnClickPendingIntent(R.id.notifPlay, servicePendingIntent(ACTION_PLAY_PAUSE, 2))
-        rv.setOnClickPendingIntent(R.id.notifNext, servicePendingIntent(ACTION_NEXT_SENTENCE, 3))
-        rv.setOnClickPendingIntent(R.id.notifLines, servicePendingIntent(ACTION_CYCLE_LINES, 4))
-        rv.setOnClickPendingIntent(R.id.notifTheme, servicePendingIntent(ACTION_CYCLE_THEME, 5))
-        rv.setOnClickPendingIntent(
-            R.id.notifToggleFloat,
-            servicePendingIntent(
-                if (AppState.floatCollapsed) ACTION_EXPAND_FLOAT else ACTION_COLLAPSE_FLOAT,
-                6
-            )
-        )
-        rv.setOnClickPendingIntent(R.id.notifLock, servicePendingIntent(ACTION_TOGGLE_LOCK, 7))
-        rv.setOnClickPendingIntent(R.id.notifStop, servicePendingIntent(ACTION_STOP, 8))
+        rv.setOnClickPendingIntent(R.id.notifPlay, servicePendingIntent(ACTION_PLAY_PAUSE, 1))
+        rv.setOnClickPendingIntent(R.id.notifTimer, servicePendingIntent(ACTION_CYCLE_TIMER, 2))
+        rv.setOnClickPendingIntent(R.id.notifLines, servicePendingIntent(ACTION_CYCLE_LINES, 3))
+        rv.setOnClickPendingIntent(R.id.notifTheme, servicePendingIntent(ACTION_CYCLE_THEME, 4))
+        rv.setOnClickPendingIntent(R.id.notifToggleFloat, servicePendingIntent(ACTION_TOGGLE_FLOAT, 5))
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_tts_notify)
@@ -756,21 +805,62 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         val theme = AppState.floatThemes.getOrElse(AppState.floatThemeIndex) {
             AppState.floatThemes[0]
         }
-        // 深色主题（浅色字）用黑描边；浅色主题（深色字）用白描边
         return if (theme.lightText) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
+    }
+
+    private fun maxDisplayChars(): Int {
+        if (!AppState.autoFitChars) return 40
+        val widthDp = AppState.floatWidthDp.coerceIn(160, 1600)
+        val fontSp = AppState.floatFontSize.coerceIn(12, 28)
+        val perLine = (widthDp / (fontSp * 0.95f)).toInt().coerceAtLeast(8)
+        return (perLine * 3).coerceIn(20, 300)
+    }
+
+    private fun splitForDisplay(text: String, maxChars: Int): List<String> {
+        val s = text.trim()
+        if (s.isEmpty()) return emptyList()
+        if (s.length <= maxChars) return listOf(s)
+        val out = ArrayList<String>()
+        var start = 0
+        val puncts = charArrayOf('，', ',', '、', '；', ';', '。', '！', '？', '!', '?', ' ')
+        while (start < s.length) {
+            var end = minOf(start + maxChars, s.length)
+            if (end < s.length) {
+                val lastPunct = s.lastIndexOfAny(puncts, end - 1)
+                if (lastPunct > start + maxChars / 3) {
+                    end = lastPunct + 1
+                }
+            }
+            val piece = s.substring(start, end).trim()
+            if (piece.isNotEmpty()) out.add(piece)
+            start = end
+        }
+        return out
     }
 
     private fun updateFloatContent() {
         val lines = AppState.lineCount.coerceIn(1, 5)
         val showPrev = AppState.showPrevLine && lines >= 2
-        val prev = if (showPrev) AppState.prevSentence() else ""
-        val usePrevRow = showPrev && prev.isNotBlank()
+        val maxChars = maxDisplayChars()
 
-        val cur = AppState.sentenceAtOffset(0)
-        val s1 = AppState.sentenceAtOffset(1)
-        val s2 = AppState.sentenceAtOffset(2)
-        val s3 = AppState.sentenceAtOffset(3)
-        val s4 = AppState.sentenceAtOffset(4)
+        val prevRaw = if (showPrev) AppState.prevSentence() else ""
+        val usePrevRow = showPrev && prevRaw.isNotBlank()
+
+        val curRaw = AppState.sentenceAtOffset(0)
+        val s1Raw = AppState.sentenceAtOffset(1)
+        val s2Raw = AppState.sentenceAtOffset(2)
+        val s3Raw = AppState.sentenceAtOffset(3)
+        val s4Raw = AppState.sentenceAtOffset(4)
+
+        val curList = splitForDisplay(curRaw, maxChars)
+        val curText = curList.firstOrNull() ?: curRaw
+
+        val nextText = if (curList.size > 1) curList[1] else splitForDisplay(s1Raw, maxChars).firstOrNull() ?: s1Raw
+        val next2Text = if (curList.size > 2) curList[2] else splitForDisplay(s2Raw, maxChars).firstOrNull() ?: s2Raw
+        val next3Text = splitForDisplay(s3Raw, maxChars).firstOrNull() ?: s3Raw
+        val next4Text = splitForDisplay(s4Raw, maxChars).firstOrNull() ?: s4Raw
+
+        val prevText = splitForDisplay(prevRaw, maxChars).lastOrNull() ?: prevRaw
 
         val theme = AppState.floatThemes.getOrElse(AppState.floatThemeIndex) {
             AppState.floatThemes[0]
@@ -781,94 +871,101 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
 
         mainHandler.post {
             if (usePrevRow) {
-                // 第 1 行：上一句（更小、更淡、描边更细）
-                tvCurrent?.text = prev
+                tvCurrent?.text = prevText
                 tvCurrent?.textSize = (baseSize - 3).coerceAtLeast(10).toFloat()
                 tvCurrent?.setTextColor(theme.textNext)
+                tvCurrent?.maxLines = 2
                 applyStroke(tvCurrent, strokeBasePx * 0.6f, strokeColor)
 
-                // 第 2 行：当前句（最大、最亮、最粗描边）
                 if (lines >= 2) {
                     tvNext?.visibility = View.VISIBLE
-                    tvNext?.text = if (cur.isBlank()) "等待朗读…" else cur
+                    tvNext?.text = if (curText.isBlank()) "等待朗读…" else curText
                     tvNext?.textSize = baseSize.toFloat()
                     tvNext?.setTextColor(theme.textCurrent)
+                    tvNext?.maxLines = 3
                     applyStroke(tvNext, strokeBasePx, strokeColor)
                 } else {
                     tvNext?.visibility = View.GONE
                 }
 
-                if (lines >= 3 && s1.isNotBlank()) {
+                if (lines >= 3 && nextText.isNotBlank()) {
                     tvNext2?.visibility = View.VISIBLE
-                    tvNext2?.text = s1
+                    tvNext2?.text = nextText
                     tvNext2?.textSize = (baseSize - 2).coerceAtLeast(10).toFloat()
                     tvNext2?.setTextColor(theme.textNext)
+                    tvNext2?.maxLines = 2
                     applyStroke(tvNext2, strokeBasePx * 0.6f, strokeColor)
                 } else {
                     tvNext2?.visibility = View.GONE
                 }
 
-                if (lines >= 4 && s2.isNotBlank()) {
+                if (lines >= 4 && next2Text.isNotBlank()) {
                     tvNext3?.visibility = View.VISIBLE
-                    tvNext3?.text = s2
+                    tvNext3?.text = next2Text
                     tvNext3?.textSize = (baseSize - 4).coerceAtLeast(9).toFloat()
                     tvNext3?.setTextColor(theme.textNext2)
+                    tvNext3?.maxLines = 2
                     applyStroke(tvNext3, strokeBasePx * 0.4f, strokeColor)
                 } else {
                     tvNext3?.visibility = View.GONE
                 }
 
-                if (lines >= 5 && s3.isNotBlank()) {
+                if (lines >= 5 && next3Text.isNotBlank()) {
                     tvNext4?.visibility = View.VISIBLE
-                    tvNext4?.text = s3
+                    tvNext4?.text = next3Text
                     tvNext4?.textSize = (baseSize - 5).coerceAtLeast(9).toFloat()
                     tvNext4?.setTextColor(theme.textNext2)
+                    tvNext4?.maxLines = 2
                     applyStroke(tvNext4, strokeBasePx * 0.4f, strokeColor)
                 } else {
                     tvNext4?.visibility = View.GONE
                 }
             } else {
-                // 第 1 行：当前句
-                tvCurrent?.text = if (cur.isBlank()) "等待朗读…" else cur
+                tvCurrent?.text = if (curText.isBlank()) "等待朗读…" else curText
                 tvCurrent?.textSize = baseSize.toFloat()
                 tvCurrent?.setTextColor(theme.textCurrent)
+                tvCurrent?.maxLines = 3
                 applyStroke(tvCurrent, strokeBasePx, strokeColor)
 
-                if (lines >= 2 && s1.isNotBlank()) {
+                if (lines >= 2 && nextText.isNotBlank()) {
                     tvNext?.visibility = View.VISIBLE
-                    tvNext?.text = s1
+                    tvNext?.text = nextText
                     tvNext?.textSize = (baseSize - 2).coerceAtLeast(10).toFloat()
                     tvNext?.setTextColor(theme.textNext)
+                    tvNext?.maxLines = 2
                     applyStroke(tvNext, strokeBasePx * 0.6f, strokeColor)
                 } else {
                     tvNext?.visibility = View.GONE
                 }
 
-                if (lines >= 3 && s2.isNotBlank()) {
+                if (lines >= 3 && next2Text.isNotBlank()) {
                     tvNext2?.visibility = View.VISIBLE
-                    tvNext2?.text = s2
+                    tvNext2?.text = next2Text
                     tvNext2?.textSize = (baseSize - 4).coerceAtLeast(9).toFloat()
                     tvNext2?.setTextColor(theme.textNext2)
+                    tvNext2?.maxLines = 2
                     applyStroke(tvNext2, strokeBasePx * 0.4f, strokeColor)
                 } else {
                     tvNext2?.visibility = View.GONE
                 }
 
-                if (lines >= 4 && s3.isNotBlank()) {
+                if (lines >= 4 && next3Text.isNotBlank()) {
                     tvNext3?.visibility = View.VISIBLE
-                    tvNext3?.text = s3
+                    tvNext3?.text = next3Text
                     tvNext3?.textSize = (baseSize - 5).coerceAtLeast(9).toFloat()
                     tvNext3?.setTextColor(theme.textNext2)
+                    tvNext3?.maxLines = 2
                     applyStroke(tvNext3, strokeBasePx * 0.4f, strokeColor)
                 } else {
                     tvNext3?.visibility = View.GONE
                 }
 
-                if (lines >= 5 && s4.isNotBlank()) {
+                if (lines >= 5 && next4Text.isNotBlank()) {
                     tvNext4?.visibility = View.VISIBLE
-                    tvNext4?.text = s4
+                    tvNext4?.text = next4Text
                     tvNext4?.textSize = (baseSize - 6).coerceAtLeast(8).toFloat()
                     tvNext4?.setTextColor(theme.textNext2)
+                    tvNext4?.maxLines = 2
                     applyStroke(tvNext4, strokeBasePx * 0.4f, strokeColor)
                 } else {
                     tvNext4?.visibility = View.GONE
@@ -905,16 +1002,17 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             return
         }
         AppState.floatCollapsed = false
+        AppState.floatVisible = true
         val view = LayoutInflater.from(this).inflate(R.layout.floating_window, null)
         floatView = view
 
         view.findViewById<View>(R.id.floatControls)?.visibility = View.GONE
 
-        tvCurrent = (view.findViewById<View>(R.id.tvCurrent) as StrokeTextView)
-        tvNext = (view.findViewById<View>(R.id.tvNext) as StrokeTextView)
-        tvNext2 = (view.findViewById<View>(R.id.tvNext2) as StrokeTextView)
-        tvNext3 = (view.findViewById<View>(R.id.tvNext3) as StrokeTextView)
-        tvNext4 = (view.findViewById<View>(R.id.tvNext4) as StrokeTextView)
+        tvCurrent = view.findViewById<View>(R.id.tvCurrent) as StrokeTextView
+        tvNext = view.findViewById<View>(R.id.tvNext) as StrokeTextView
+        tvNext2 = view.findViewById<View>(R.id.tvNext2) as StrokeTextView
+        tvNext3 = view.findViewById<View>(R.id.tvNext3) as StrokeTextView
+        tvNext4 = view.findViewById<View>(R.id.tvNext4) as StrokeTextView
 
         val sz = screenSize()
         val widthPx = clampWidthPx(AppState.floatWidthDp, sz.x)
@@ -941,7 +1039,6 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         }
         floatParams = params
         isFloating = true
-        AppState.floatVisible = true
 
         view.setOnTouchListener(object : View.OnTouchListener {
             private var downRawX = 0f
@@ -1619,6 +1716,7 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         tvNext4 = null
         floatParams = null
         isFloating = false
+        AppState.floatVisible = false
     }
 
     private fun snapToEdge() {
@@ -1771,6 +1869,7 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         const val ACTION_UNLOCK_FLOAT = "ACTION_UNLOCK_FLOAT"
         const val ACTION_CYCLE_LINES = "ACTION_CYCLE_LINES"
         const val ACTION_CYCLE_THEME = "ACTION_CYCLE_THEME"
+        const val ACTION_CYCLE_TIMER = "ACTION_CYCLE_TIMER"
         const val ACTION_UPDATE_FLOAT_SETTINGS = "ACTION_UPDATE_FLOAT_SETTINGS"
         const val ACTION_UPDATE_TTS_PARAMS = "ACTION_UPDATE_TTS_PARAMS"
         const val ACTION_SET_TIMER = "ACTION_SET_TIMER"
