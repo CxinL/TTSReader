@@ -67,6 +67,7 @@ object AppState {
     var floatLocked: Boolean = false
     var lineCount: Int = 2
     var showPrevLine: Boolean = false
+    var autoFitChars: Boolean = true
     var floatFontSize: Int = 16
     var floatAlphaPercent: Int = 85
     var floatWidthDp: Int = 280
@@ -82,6 +83,7 @@ object AppState {
 
     var darkMode: Boolean? = null
     var timerEndAt: Long = 0L
+    var timerMinutes: Int = 0
 
     val floatThemes = listOf(
         FloatTheme(
@@ -384,6 +386,7 @@ object Prefs {
         AppState.pitch = p.getFloat("pitch", 1.0f)
         AppState.lineCount = p.getInt("lineCount", 2).coerceIn(1, 5)
         AppState.showPrevLine = p.getBoolean("showPrevLine", false)
+        AppState.autoFitChars = p.getBoolean("autoFitChars", true)
         AppState.floatFontSize = p.getInt("floatFontSize", 16)
         AppState.floatAlphaPercent = p.getInt("floatAlphaPercent", 85)
         AppState.floatWidthDp = p.getInt("floatWidthDp", 280)
@@ -412,6 +415,7 @@ object Prefs {
             .putFloat("pitch", AppState.pitch)
             .putInt("lineCount", AppState.lineCount)
             .putBoolean("showPrevLine", AppState.showPrevLine)
+            .putBoolean("autoFitChars", AppState.autoFitChars)
             .putInt("floatFontSize", AppState.floatFontSize)
             .putInt("floatAlphaPercent", AppState.floatAlphaPercent)
             .putInt("floatWidthDp", AppState.floatWidthDp)
