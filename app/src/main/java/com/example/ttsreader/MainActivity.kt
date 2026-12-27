@@ -41,6 +41,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnFloatToggle: Button
     private lateinit var btnLockToggle: Button
     private lateinit var btnPrevLineToggle: Button
+    private lateinit var btnAutoFitToggle: Button
     private lateinit var btnStrokeToggle: Button
     private lateinit var seekStrokeWidth: SeekBar
     private lateinit var tvStrokeWidthVal: TextView
@@ -133,6 +134,7 @@ class MainActivity : AppCompatActivity() {
         btnFloatToggle = findViewById(R.id.btnFloatToggle)
         btnLockToggle = findViewById(R.id.btnLockToggle)
         btnPrevLineToggle = findViewById(R.id.btnPrevLineToggle)
+        btnAutoFitToggle = findViewById(R.id.btnAutoFitToggle)
         btnStrokeToggle = findViewById(R.id.btnStrokeToggle)
         seekStrokeWidth = findViewById(R.id.seekStrokeWidth)
         tvStrokeWidthVal = findViewById(R.id.tvStrokeWidthVal)
@@ -235,6 +237,17 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(
                 this,
                 if (AppState.showPrevLine) "已开启：第一行显示上一句" else "已关闭：第一行显示当前句",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+
+        btnAutoFitToggle.setOnClickListener {
+            AppState.autoFitChars = !AppState.autoFitChars
+            pushFloatSettings()
+            refreshUi()
+            Toast.makeText(
+                this,
+                if (AppState.autoFitChars) "已开启：按屏幕宽度自动适配显示字数" else "已关闭：固定 40 字符显示",
                 Toast.LENGTH_SHORT
             ).show()
         }
@@ -490,6 +503,7 @@ class MainActivity : AppCompatActivity() {
     private fun setupTimerButtons() {
         findViewById<Button>(R.id.btnTimer15).setOnClickListener { setTimer(15) }
         findViewById<Button>(R.id.btnTimer30).setOnClickListener { setTimer(30) }
+        findViewById<Button>(R.id.btnTimer45).setOnClickListener { setTimer(45) }
         findViewById<Button>(R.id.btnTimer60).setOnClickListener { setTimer(60) }
         findViewById<Button>(R.id.btnTimerOff).setOnClickListener { setTimer(0) }
     }
@@ -669,6 +683,11 @@ class MainActivity : AppCompatActivity() {
             "显示上一句：开启（点击切换）"
         } else {
             "显示上一句：关闭（点击切换）"
+        }
+        btnAutoFitToggle.text = if (AppState.autoFitChars) {
+            "自动适配屏幕字数：开启（点击切换）"
+        } else {
+            "自动适配屏幕字数：关闭（点击切换）"
         }
         btnStrokeToggle.text = if (AppState.strokeEnabled) {
             "字体描边：开启（点击切换）"
