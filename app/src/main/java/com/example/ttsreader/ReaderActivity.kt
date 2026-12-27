@@ -1,5 +1,6 @@
 package com.example.ttsreader
 
+import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -14,6 +15,7 @@ import android.widget.Button
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import java.util.concurrent.Executors
@@ -28,11 +30,11 @@ class ReaderActivity : AppCompatActivity() {
     private var currentPage: Int = 0
     private var loading = true
 
-    // 上次朗读位置（独立于翻页位置）
     private var savedChapter: Int = 0
     private var savedSentence: Int = 0
 
     private lateinit var btnReaderBack: Button
+    private lateinit var btnChapterList: Button
     private lateinit var tvReaderTitle: TextView
     private lateinit var tvReaderPageInfo: TextView
     private lateinit var tvReaderChapter: TextView
@@ -54,6 +56,17 @@ class ReaderActivity : AppCompatActivity() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ioExecutor = Executors.newSingleThreadExecutor()
+
+    private val chapterListLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val idx = result.data?.getIntExtra("chapterIndex", -1) ?: -1
+            if (idx in chapters.indices) {
+                jumpToChapter(idx)
+            }
+        }
+    }
 
     private val stateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -87,6 +100,7 @@ class ReaderActivity : AppCompatActivity() {
 
     private fun bindViews() {
         btnReaderBack = findViewById(R.id.btnReaderBack)
+        btnChapterList = findViewById(R.id.btnChapterList)
         tvReaderTitle = findViewById(R.id.tvReaderTitle)
         tvReaderPageInfo = findViewById(R.id.tvReaderPageInfo)
         tvReaderChapter = findViewById(R.id.tvReaderChapter)
@@ -106,6 +120,7 @@ class ReaderActivity : AppCompatActivity() {
 
     private fun setupListeners() {
         btnReaderBack.setOnClickListener { finish() }
+        btnChapterList.setOnClickListener { openChapterList() }
         btnPrevPage.setOnClickListener { prevPage() }
         btnNextPage.setOnClickListener { nextPage() }
         btnContinueRead.setOnClickListener { continueRead() }
@@ -129,6 +144,31 @@ class ReaderActivity : AppCompatActivity() {
             }
             val i = Intent(this, TtsService::class.java).setAction(TtsService.ACTION_TOGGLE_FLOAT)
             ContextCompat.startForegroundService(this, i)
+        }
+    }
+
+    private fun openChapterList() {
+        if (loading || chapters.isEmpty()) {
+            Toast.makeText(this, "小说还在加载，请稍候", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val currentCh = pages.getOrNull(currentPage)?.chapterIndex ?: savedChapter
+        ChapterBridge.chapters = chapters
+        ChapterBridge.currentChapter = currentCh
+        ChapterBridge.bookTitle = bookTitle
+        chapterListLauncher.launch(Intent(this, ChapterListActivity::class.java))
+    }
+
+    private fun jumpToChapter(targetChapter: Int) {
+        if (pages.isEmpty()) return
+        val safeCh = targetChapter.coerceIn(0, (chapters.size - 1).coerceAtLeast(0))
+        val idx = pages.indexOfFirst { it.chapterIndex == safeCh }
+        if (idx >= 0) {
+            currentPage = idx
+            renderPage()
+            Toast.makeText(this, "已跳到：${chapters[safeCh].title}", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(this, "未找到该章节", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -169,7 +209,7 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     private fun updateLastPositionText() {
-        val ch = AppState.chapters.getOrNull(savedChapter)
+        val ch = chapters.getOrNull(savedChapter)
         val chapterName = ch?.title ?: "第 ${savedChapter + 1} 章"
         tvReaderLastPosition.text = "上次朗读位置：$chapterName · 第 ${savedSentence + 1} 句"
     }
@@ -234,7 +274,6 @@ class ReaderActivity : AppCompatActivity() {
         val bookItem = BookStore.load(this).firstOrNull { it.uri == uriStr }
         var target = 0
 
-        // 优先定位到上次朗读的那一句所在页
         val bySentence = pages.indexOfFirst {
             it.chapterIndex == savedChapter &&
                 savedSentence >= it.startSentence &&
@@ -246,7 +285,6 @@ class ReaderActivity : AppCompatActivity() {
         } else if (bookItem != null && bookItem.page in pages.indices) {
             target = bookItem.page
         } else {
-            // 按章节兜底
             val byChapter = pages.indexOfFirst { it.chapterIndex == savedChapter }
             if (byChapter >= 0) target = byChapter
         }
@@ -267,7 +305,6 @@ class ReaderActivity : AppCompatActivity() {
         updatePlayButton()
         updateLastPositionText()
 
-        // 翻页只记录页码，不覆盖上次朗读的章节/句子进度
         BookStore.updateProgress(this, uriStr, -1, -1, currentPage)
     }
 
@@ -353,7 +390,6 @@ class ReaderActivity : AppCompatActivity() {
             Toast.makeText(this, "建议允许悬浮窗权限以显示桌面字幕", Toast.LENGTH_SHORT).show()
         }
 
-        // 如果当前页不在朗读位置，朗读时自动跳到对应页
         val targetPage = pages.indexOfFirst {
             it.chapterIndex == safeChapter &&
                 safeSentence >= it.startSentence &&
