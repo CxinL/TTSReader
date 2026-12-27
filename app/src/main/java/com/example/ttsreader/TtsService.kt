@@ -58,14 +58,18 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
     private var tvCurrent: TextView? = null
     private var tvNext: TextView? = null
     private var tvNext2: TextView? = null
+    private var tvNext3: TextView? = null
+    private var tvNext4: TextView? = null
     private var isFloating = false
 
-    // 面板外侧透明控制条（上一句 / 播放 / 下一句 / 锁）
+    // 面板外侧透明控制条（上一句 / 播放 / 下一句 / 行数 / 主题 / 锁）
     private var controlBarView: LinearLayout? = null
     private var controlBarParams: WindowManager.LayoutParams? = null
     private var cbPrev: TextView? = null
     private var cbPlay: TextView? = null
     private var cbNext: TextView? = null
+    private var cbLines: TextView? = null
+    private var cbTheme: TextView? = null
     private var cbLock: TextView? = null
 
     // 锁定后独立小锁
@@ -731,24 +735,46 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun updateFloatContent() {
-        val cur = AppState.currentSentence()
-        val next = AppState.nextSentence()
-        val next2 = AppState.nextNextSentence()
+        val lines = AppState.lineCount.coerceIn(1, 5)
+        val s0 = AppState.sentenceAtOffset(0)
+        val s1 = AppState.sentenceAtOffset(1)
+        val s2 = AppState.sentenceAtOffset(2)
+        val s3 = AppState.sentenceAtOffset(3)
+        val s4 = AppState.sentenceAtOffset(4)
+
         mainHandler.post {
-            tvCurrent?.text = if (cur.isBlank()) "等待朗读…" else cur
-            val lines = AppState.lineCount.coerceIn(1, 3)
-            if (lines >= 2 && next.isNotBlank()) {
+            tvCurrent?.text = if (s0.isBlank()) "等待朗读…" else s0
+
+            if (lines >= 2 && s1.isNotBlank()) {
                 tvNext?.visibility = View.VISIBLE
-                tvNext?.text = next
+                tvNext?.text = s1
             } else {
                 tvNext?.visibility = View.GONE
             }
-            if (lines >= 3 && next2.isNotBlank()) {
+
+            if (lines >= 3 && s2.isNotBlank()) {
                 tvNext2?.visibility = View.VISIBLE
-                tvNext2?.text = next2
+                tvNext2?.text = s2
             } else {
                 tvNext2?.visibility = View.GONE
             }
+
+            if (lines >= 4 && s3.isNotBlank()) {
+                tvNext3?.visibility = View.VISIBLE
+                tvNext3?.text = s3
+            } else {
+                tvNext3?.visibility = View.GONE
+            }
+
+            if (lines >= 5 && s4.isNotBlank()) {
+                tvNext4?.visibility = View.VISIBLE
+                tvNext4?.text = s4
+            } else {
+                tvNext4?.visibility = View.GONE
+            }
+
+            cbLines?.text = "${lines}行"
+
             if (isFloating) {
                 floatView?.post {
                     positionControlBar()
@@ -766,6 +792,11 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             WindowManager.LayoutParams.TYPE_PHONE
         }
 
+    private fun clampWidthPx(widthDp: Int, screenPx: Int): Int {
+        val target = dp(widthDp.coerceIn(160, 1600))
+        return target.coerceAtMost(screenPx).coerceAtLeast(dp(100))
+    }
+
     private fun showFloat() {
         if (floatView != null) return
         if (!Settings.canDrawOverlays(this)) {
@@ -775,13 +806,14 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         val view = LayoutInflater.from(this).inflate(R.layout.floating_window, null)
         floatView = view
 
-        // 面板里的原控制栏永久隐藏，按钮全部移到面板外
         floatControls = view.findViewById(R.id.floatControls)
         floatControls?.visibility = View.GONE
 
         tvCurrent = view.findViewById(R.id.tvCurrent)
         tvNext = view.findViewById(R.id.tvNext)
         tvNext2 = view.findViewById(R.id.tvNext2)
+        tvNext3 = view.findViewById(R.id.tvNext3)
+        tvNext4 = view.findViewById(R.id.tvNext4)
 
         view.findViewById<TextView>(R.id.btnFloatPrev)?.setOnClickListener { prevSentence() }
         view.findViewById<TextView>(R.id.btnFloatPlay)?.setOnClickListener { togglePlayPause() }
@@ -789,7 +821,7 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         view.findViewById<TextView>(R.id.btnFloatLock)?.setOnClickListener { toggleLock() }
 
         val sz = screenSize()
-        val widthPx = dp(AppState.floatWidthDp.coerceIn(160, 800))
+        val widthPx = clampWidthPx(AppState.floatWidthDp, sz.x)
         var initX = AppState.floatX
         var initY = AppState.floatY
         if (initX < 0 || initX > sz.x) initX = (sz.x - widthPx - dp(12)).coerceAtLeast(dp(8))
@@ -843,8 +875,8 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
                             val w = v.width.coerceAtLeast(dp(100))
                             val h = v.height.coerceAtLeast(dp(40))
                             p.x = (startX + dx).coerceIn(
-                                dp(4),
-                                (screen.x - w - dp(4)).coerceAtLeast(dp(4))
+                                0,
+                                (screen.x - w).coerceAtLeast(0)
                             )
                             p.y = (startY + dy).coerceIn(
                                 dp(8),
@@ -855,6 +887,7 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
                             } catch (_: Exception) {
                             }
                             positionControlBar()
+                            positionLockHandle()
                         }
                         return true
                     }
@@ -882,7 +915,7 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             val w = view.width.coerceAtLeast(widthPx)
             val h = view.height.coerceAtLeast(dp(40))
             if (params.x + w > screen.x) {
-                params.x = (screen.x - w - dp(8)).coerceAtLeast(dp(8))
+                params.x = (screen.x - w).coerceAtLeast(0)
             }
             if (params.y + h > screen.y - dp(48)) {
                 params.y = (screen.y - h - dp(48)).coerceAtLeast(dp(48))
@@ -914,32 +947,45 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         }
         view.background = bg
 
-        val newWidthPx = dp(AppState.floatWidthDp.coerceIn(160, 800))
+        val screen = screenSize()
+        val newWidthPx = clampWidthPx(AppState.floatWidthDp, screen.x)
         params.width = newWidthPx
         params.height = WindowManager.LayoutParams.WRAP_CONTENT
 
-        val screen = screenSize()
         if (params.x + newWidthPx > screen.x) {
-            params.x = (screen.x - newWidthPx - dp(8)).coerceAtLeast(dp(8))
+            params.x = (screen.x - newWidthPx).coerceAtLeast(0)
         }
         saveFloatPosition()
 
         floatControls?.visibility = View.GONE
 
+        val baseSize = AppState.floatFontSize.coerceIn(12, 28)
         tvCurrent?.apply {
-            textSize = AppState.floatFontSize.coerceIn(12, 28).toFloat()
+            textSize = baseSize.toFloat()
             setTextColor(theme.textCurrent)
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
         }
         tvNext?.apply {
-            textSize = (AppState.floatFontSize - 2).coerceAtLeast(10).toFloat()
+            textSize = (baseSize - 2).coerceAtLeast(10).toFloat()
             setTextColor(theme.textNext)
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
         }
         tvNext2?.apply {
-            textSize = (AppState.floatFontSize - 4).coerceAtLeast(9).toFloat()
+            textSize = (baseSize - 4).coerceAtLeast(9).toFloat()
+            setTextColor(theme.textNext2)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        tvNext3?.apply {
+            textSize = (baseSize - 5).coerceAtLeast(9).toFloat()
+            setTextColor(theme.textNext2)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        tvNext4?.apply {
+            textSize = (baseSize - 6).coerceAtLeast(8).toFloat()
             setTextColor(theme.textNext2)
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
@@ -960,14 +1006,15 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun makeControlButton(text: String): TextView {
-        val size = dp(38)
+    private fun makeControlButton(text: String, widthDp: Int = 38): TextView {
+        val w = dp(widthDp)
+        val h = dp(38)
         return TextView(this).apply {
             this.text = text
-            textSize = 18f
+            textSize = 16f
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, 0)
-            layoutParams = LinearLayout.LayoutParams(size, size).apply {
+            layoutParams = LinearLayout.LayoutParams(w, h).apply {
                 marginEnd = dp(4)
             }
             isClickable = true
@@ -991,22 +1038,30 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             setPadding(dp(2), dp(2), dp(2), dp(2))
         }
 
-        cbPrev = makeControlButton("⏮").also {
+        cbPrev = makeControlButton("⏮", 38).also {
             it.setOnClickListener { prevSentence() }
         }
-        cbPlay = makeControlButton("▶").also {
+        cbPlay = makeControlButton("▶", 38).also {
             it.setOnClickListener { togglePlayPause() }
         }
-        cbNext = makeControlButton("⏭").also {
+        cbNext = makeControlButton("⏭", 38).also {
             it.setOnClickListener { nextSentence() }
         }
-        cbLock = makeControlButton("🔓").also {
+        cbLines = makeControlButton("${AppState.lineCount}行", 42).also {
+            it.setOnClickListener { cycleLineCount() }
+        }
+        cbTheme = makeControlButton("色", 36).also {
+            it.setOnClickListener { cycleFloatTheme() }
+        }
+        cbLock = makeControlButton("🔓", 38).also {
             it.setOnClickListener { toggleLock() }
         }
 
         bar.addView(cbPrev)
         bar.addView(cbPlay)
         bar.addView(cbNext)
+        bar.addView(cbLines)
+        bar.addView(cbTheme)
         bar.addView(cbLock)
 
         val lp = WindowManager.LayoutParams(
@@ -1039,6 +1094,8 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         cbPrev = null
         cbPlay = null
         cbNext = null
+        cbLines = null
+        cbTheme = null
         cbLock = null
     }
 
@@ -1049,7 +1106,45 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         cbPrev?.setTextColor(theme.textNext)
         cbPlay?.setTextColor(theme.textCurrent)
         cbNext?.setTextColor(theme.textNext)
+        cbLines?.setTextColor(theme.accent)
+        cbTheme?.setTextColor(theme.accent)
         cbLock?.setTextColor(theme.accent)
+
+        cbLines?.text = "${AppState.lineCount}行"
+        val shortName = when (AppState.floatThemeIndex) {
+            0 -> "黑"
+            1 -> "蓝"
+            2 -> "纸"
+            3 -> "浅"
+            else -> "色"
+        }
+        cbTheme?.text = shortName
+    }
+
+    private fun cycleLineCount() {
+        AppState.lineCount = when {
+            AppState.lineCount >= 5 -> 1
+            else -> AppState.lineCount + 1
+        }
+        Prefs.saveSettings(this)
+        applyFloatStyle()
+        notifyState()
+        showToast("悬浮窗行数：${AppState.lineCount} 行")
+    }
+
+    private fun cycleFloatTheme() {
+        AppState.floatThemeIndex = (AppState.floatThemeIndex + 1) % AppState.floatThemes.size
+        Prefs.saveSettings(this)
+        applyFloatStyle()
+        if (AppState.floatLocked) {
+            updateLockHandleStyle()
+            positionLockHandle()
+        }
+        notifyState()
+        val name = AppState.floatThemes.getOrElse(AppState.floatThemeIndex) {
+            AppState.floatThemes[0]
+        }.name
+        showToast("悬浮窗配色：$name")
     }
 
     private fun updatePlayButtons() {
@@ -1074,7 +1169,7 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
         )
-        val barW = bar.measuredWidth.coerceAtLeast(dp(170))
+        val barW = bar.measuredWidth.coerceAtLeast(dp(220))
         val barH = bar.measuredHeight.coerceAtLeast(dp(42))
         val gap = dp(6)
 
@@ -1169,7 +1264,6 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         lv.setTextColor(theme.accent)
     }
 
-    // 小锁放在面板外侧：优先右侧外，其次上方外，再下方外
     private fun positionLockHandle() {
         val lv = lockView ?: return
         val lp = lockParams ?: return
@@ -1263,7 +1357,7 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         val screen = screenSize()
         val w = view.width.coerceAtLeast(dp(100))
         val margin = dp(8)
-        p.x = if (p.x + w / 2 < screen.x / 2) margin else (screen.x - w - margin).coerceAtLeast(margin)
+        p.x = if (p.x + w / 2 < screen.x / 2) 0 else (screen.x - w).coerceAtLeast(0)
         try {
             windowManager.updateViewLayout(view, p)
         } catch (_: Exception) {
@@ -1286,9 +1380,9 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         Prefs.saveSettings(this)
         if (isFloating && floatView != null && floatParams != null) {
             val screen = screenSize()
-            val w = dp(AppState.floatWidthDp.coerceIn(160, 800))
+            val w = clampWidthPx(AppState.floatWidthDp, screen.x)
             val p = floatParams!!
-            p.x = (screen.x - w - dp(12)).coerceAtLeast(dp(8))
+            p.x = (screen.x - w - dp(12)).coerceAtLeast(0)
             p.y = (screen.y / 4).coerceAtLeast(dp(48))
             try {
                 windowManager.updateViewLayout(floatView, p)
@@ -1315,6 +1409,8 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
         tvCurrent = null
         tvNext = null
         tvNext2 = null
+        tvNext3 = null
+        tvNext4 = null
         floatControls = null
         floatParams = null
         isFloating = false
@@ -1348,9 +1444,11 @@ class TtsService : Service(), TextToSpeech.OnInitListener {
             if (isFloating && floatView != null && floatParams != null) {
                 val screen = screenSize()
                 val p = floatParams!!
-                val w = floatView?.width ?: dp(AppState.floatWidthDp)
+                val newW = clampWidthPx(AppState.floatWidthDp, screen.x)
+                p.width = newW
+                val w = newW
                 val h = floatView?.height ?: dp(80)
-                p.x = p.x.coerceIn(dp(4), (screen.x - w - dp(4)).coerceAtLeast(dp(4)))
+                p.x = p.x.coerceIn(0, (screen.x - w).coerceAtLeast(0))
                 p.y = p.y.coerceIn(dp(8), (screen.y - h - dp(48)).coerceAtLeast(dp(8)))
                 try {
                     windowManager.updateViewLayout(floatView, p)
